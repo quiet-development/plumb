@@ -1,0 +1,49 @@
+[project]
+name = "plumb"
+version = "0.1.0"
+description = "Generates and checks import-linter configs from wayfinder design documents (Löwy's closed layers)."
+readme = "README.md"
+requires-python = ">=3.12"
+# One pin moves the generator and the checker together.
+dependencies = [
+    "import-linter==2.15",
+]
+
+[project.scripts]
+plumb = "plumb.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.7",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+extend-select = ["E", "F", "I", "INP", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+# plumb's own layers: Client -> Manager -> Engines -> Access, contracts importable by all.
+[tool.importlinter]
+root_package = "plumb"
+
+[[tool.importlinter.contracts]]
+id = "layers"
+name = "plumb layers"
+type = "layers"
+layers = [
+    "plumb.cli",
+    "plumb.config.manager",
+    "plumb.config.declaration_engine | plumb.config.rules_engine",
+    "plumb.config.design_document_access | plumb.config.service_layout_access | plumb.config.config_file_access",
+    "plumb.config.contracts",
+]

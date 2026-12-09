@@ -1,0 +1,146 @@
+"""Reads `wayfinder-design/2` documents in `docs/design/` (T2-D10: version 2 only).
+
+plumb reads only the front matter, Services and Increments: a service's declaring rows and
+their `Calls`, every increment's `Touches` (live and withdrawn, T2-D11 (1)), and cross-map
+`Depends on`. It doesn't run design-to-board's checks; it fails on anything it can't read.
+"""
+
+import re
+from pathlib import Path
+
+from plumb.config.contracts import (
+    DESIGN_DIR,
+    LAYERS,
+    Call,
+    DesignDocument,
+    PlumbError,
+    ServiceRow,
+)
+
+FORMAT = "wayfinder-design/2"
+STATUSES = ("cleared", "revising")
+SERVICES_HEADER = ("Service", "Layer", "Encapsulates", "Introduced in", "Calls")
+INCREMENTS_HEADER = (
+    "ID", "Increment", "Kind", "Pulse", "Touches",
+    "Depends on", "Order", "Decided by", "Published",
+)  # fmt: skip
+NO_CALLS = "none"
+QUEUED = re.compile(r"(.*\S) \(queued\)")
+CROSS_MAP = re.compile(r"([a-z0-9][a-z0-9._-]*):I[1-9]\d*")
+SEPARATOR = re.compile(r"\|(?:\s*:?-+:?\s*\|)+")
+FIX = "revise the map in wayfinder and Publish again"
+
+
+class DesignDocumentAccess:
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        self._dir = root / DESIGN_DIR
+
+    def read_all(self) -> tuple[DesignDocument, ...]:
+        if not self._dir.is_dir():
+            return ()
+        return tuple(self._read(path) for path in sorted(self._dir.glob("*.md")))
+
+    def _read(self, path: Path) -> DesignDocument:
+        rel = path.relative_to(self._root).as_posix()
+        lines = path.read_text(encoding="utf-8").splitlines()
+        front = _front_matter(lines, rel)
+        services = _table(lines, "## Services", SERVICES_HEADER, rel)
+        increments = _table(lines, "## Increments", INCREMENTS_HEADER, rel)
+        touched = {name for row in increments for name in _list(row[4])}
+        cross_maps = {
+            m.group(1)
+            for row in increments
+            for dep in _list(row[5])
+            if (m := CROSS_MAP.fullmatch(dep))
+        }
+        rows = tuple(_service_row(row, touched, rel) for row in services)
+        named = {row.service for row in rows}
+        for name in sorted(touched - named):
+            _fail(rel, f"`Touches` names {name}, which has no Services row")
+        for row in rows:
+            for call in row.calls or ():
+                if call.callee not in named:
+                    _fail(rel, f"{row.service} calls {call.callee}, which has no Services row")
+        return DesignDocument(
+            path=rel,
+            map=front["map"],
+            status=front["status"],
+            services=rows,
+            depends_on_maps=frozenset(cross_maps - {front["map"]}),
+        )
+
+
+def _front_matter(lines: list[str], rel: str) -> dict[str, str]:
+    if not lines or lines[0].strip() != "---":
+        _fail(rel, f"no front matter; plumb reads {FORMAT} documents only")
+    try:
+        end = lines.index("---", 1)
+    except ValueError:
+        _fail(rel, "front matter is not closed with ---")
+    front = {}
+    for line in lines[1:end]:
+        key, _, value = line.partition(":")
+        front[key.strip()] = value.strip()
+    if front.get("format") != FORMAT:
+        _fail(rel, f"format is {front.get('format')!r}; plumb reads {FORMAT} only (T2-D10)")
+    if front.get("status") not in STATUSES:
+        _fail(rel, f"status is {front.get('status')!r}, not one of {', '.join(STATUSES)}")
+    if not front.get("map"):
+        _fail(rel, "front matter has no `map`")
+    return front
+
+
+def _table(lines: list[str], heading: str, header: tuple[str, ...], rel: str) -> list[tuple]:
+    try:
+        start = lines.index(heading)
+    except ValueError:
+        _fail(rel, f"no `{heading}` section")
+    body = []
+    for line in lines[start + 1 :]:
+        if line.startswith("## "):
+            break
+        if line.startswith("|"):
+            body.append(line)
+    if len(body) < 2 or _cells(body[0]) != header or not SEPARATOR.fullmatch(body[1].strip()):
+        _fail(rel, f"`{heading}` table header is not: | {' | '.join(header)} |")
+    rows = [_cells(line) for line in body[2:]]
+    for row in rows:
+        if len(row) != len(header):
+            _fail(rel, f"`{heading}` row has {len(row)} cells, not {len(header)}: {row}")
+    return rows
+
+
+def _service_row(cells: tuple, touched: set[str], rel: str) -> ServiceRow:
+    service, layer, _, _, calls = cells
+    if layer not in LAYERS:
+        _fail(rel, f"{service}: Layer {layer!r} is not one of {', '.join(LAYERS)}")
+    if service not in touched:
+        return ServiceRow(service=service, layer=layer, calls=None)  # a referenced row
+    if not calls:
+        _fail(rel, f"{service}: a declaring row with a blank `Calls` (write `none`)")
+    return ServiceRow(service=service, layer=layer, calls=_calls(calls))
+
+
+def _calls(cell: str) -> tuple[Call, ...]:
+    if cell == NO_CALLS:
+        return ()
+    result = []
+    for item in _list(cell):
+        m = QUEUED.fullmatch(item)
+        result.append(
+            Call(callee=m.group(1), queued=True) if m else Call(callee=item, queued=False)
+        )
+    return tuple(result)
+
+
+def _cells(line: str) -> tuple[str, ...]:
+    return tuple(cell.strip() for cell in line.strip().strip("|").split("|"))
+
+
+def _list(cell: str) -> list[str]:
+    return [item.strip() for item in cell.split(",") if item.strip()]
+
+
+def _fail(rel: str, reason: str) -> None:
+    raise PlumbError(f"{rel}: {reason}; {FIX}")
