@@ -1,0 +1,90 @@
+"""Reads the target repo's service layout (T2-D3), `service-layout.toml`."""
+
+import tomllib
+from pathlib import Path
+
+from plumb.config.contracts import (
+    LAYERS,
+    LAYOUT_FILE,
+    Exemption,
+    LayoutService,
+    PlumbError,
+    ServiceLayout,
+)
+
+
+class ServiceLayoutAccess:
+    def __init__(self, root: Path) -> None:
+        self._path = root / LAYOUT_FILE
+
+    def read(self) -> ServiceLayout:
+        if not self._path.is_file():
+            raise PlumbError(f"{LAYOUT_FILE}: not found at {self._path}")
+        try:
+            data = tomllib.loads(self._path.read_text(encoding="utf-8"))
+        except tomllib.TOMLDecodeError as exc:
+            raise PlumbError(f"{LAYOUT_FILE}: not valid TOML: {exc}") from exc
+        return _layout(data)
+
+
+def _layout(data: dict) -> ServiceLayout:
+    root = _text(data, "root_package", LAYOUT_FILE)
+    layers = data.get("layers", {})
+    missing = [layer for layer in LAYERS if layer not in layers]
+    if missing:
+        raise PlumbError(f"{LAYOUT_FILE} [layers]: no package for {', '.join(missing)}")
+    layer_packages = {layer: _under(root, str(layers[layer]), "[layers]") for layer in LAYERS}
+    services = tuple(
+        _service(name, body, root, layer_packages)
+        for name, body in data.get("services", {}).items()
+    )
+    if not services:
+        raise PlumbError(f"{LAYOUT_FILE}: no [services]")
+    return ServiceLayout(
+        root_package=root,
+        layer_packages=layer_packages,
+        composition_root=_exemption("composition_root", data.get("composition_root"), root),
+        services=services,
+        exemptions=tuple(
+            _exemption(f"exemptions.{name}", body, root)
+            for name, body in data.get("exemptions", {}).items()
+        ),
+    )
+
+
+def _service(name: str, body: dict, root: str, layer_packages: dict[str, str]) -> LayoutService:
+    where = f"[services.{name}]"
+    layer = _text(body, "layer", where)
+    if layer not in LAYERS:
+        raise PlumbError(
+            f"{LAYOUT_FILE} {where}: layer {layer!r} is not one of {', '.join(LAYERS)}"
+        )
+    package = _under(layer_packages[layer], _text(body, "package", where), where)
+    contract = body.get("contract")
+    if contract is not None:
+        contract = _under(package, str(contract), where)
+    elif layer != "Client":
+        raise PlumbError(f"{LAYOUT_FILE} {where}: a {layer} needs a contract module")
+    return LayoutService(name=name, layer=layer, package=package, contract=contract)
+
+
+def _exemption(where: str, body: object, root: str) -> Exemption:
+    if not isinstance(body, dict):
+        raise PlumbError(f"{LAYOUT_FILE}: no [{where}]")
+    reason = _text(body, "reason", f"[{where}]")
+    return Exemption(
+        name=where, package=_under(root, _text(body, "package", where), where), reason=reason
+    )
+
+
+def _text(body: dict, key: str, where: str) -> str:
+    value = body.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise PlumbError(f"{LAYOUT_FILE} {where}: `{key}` is missing or blank")
+    return value.strip()
+
+
+def _under(parent: str, module: str, where: str) -> str:
+    if not module.startswith(parent + "."):
+        raise PlumbError(f"{LAYOUT_FILE} {where}: {module!r} is not inside {parent!r}")
+    return module

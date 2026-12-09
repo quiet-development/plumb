@@ -1,0 +1,38 @@
+# Service layout (T2-D3) for plumb's test target, a copy of the sandbox skeleton.
+
+root_package = "sandbox"
+
+[layers]
+Client = "sandbox.clients"
+Manager = "sandbox.managers"
+Engine = "sandbox.engines"
+ResourceAccess = "sandbox.access"
+Utility = "sandbox.utilities"
+
+[composition_root]
+package = "sandbox.composition"
+reason = "The composition root wires each service to its callees, so it imports every implementation module. It is the one standing exemption."
+
+[services.Console]
+layer = "Client"
+package = "sandbox.clients.console"
+
+[services.OrderingManager]
+layer = "Manager"
+package = "sandbox.managers.ordering"
+contract = "sandbox.managers.ordering.contract"
+
+[services.PricingEngine]
+layer = "Engine"
+package = "sandbox.engines.pricing"
+contract = "sandbox.engines.pricing.contract"
+
+[services.OrderAccess]
+layer = "ResourceAccess"
+package = "sandbox.access.orders"
+contract = "sandbox.access.orders.contract"
+
+[services.Clock]
+layer = "Utility"
+package = "sandbox.utilities.clock"
+contract = "sandbox.utilities.clock.contract"

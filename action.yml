@@ -1,0 +1,33 @@
+name: plumb
+description: Run one of plumb's per-PR checks on a target repo laid out in Löwy's closed layers.
+inputs:
+  check:
+    description: >-
+      `config` runs the config check (`plumb config --check`); `import-direction` runs
+      lint-imports on the composition rules; `import-edges` runs it on the allow-list.
+    required: true
+  root:
+    description: The target repo root, relative to the workspace.
+    default: "."
+  python-path:
+    description: Where the target's root package is, relative to root (PYTHONPATH for lint-imports).
+    default: src
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+    # The Action's own checkout, at the caller's tag, is the tool: one pin moves plumb and
+    # import-linter together.
+    - shell: bash
+      working-directory: ${{ inputs.root }}
+      env:
+        CHECK: ${{ inputs.check }}
+        PYTHONPATH: ${{ inputs.python-path }}
+        COLUMNS: "200"
+      run: |
+        case "$CHECK" in
+          config)           uvx --from "$GITHUB_ACTION_PATH" plumb config --check ;;
+          import-direction) uvx --from "$GITHUB_ACTION_PATH" lint-imports --config importlinter.composition.toml --no-cache ;;
+          import-edges)     uvx --from "$GITHUB_ACTION_PATH" lint-imports --config importlinter.edges.toml --no-cache ;;
+          *) echo "plumb action: unknown check '$CHECK' (config, import-direction, import-edges)"; exit 2 ;;
+        esac
