@@ -1,0 +1,31 @@
+# Azure Pipelines step template: one of plumb's per-PR checks. Untested: no Azure target yet.
+# Use it inline (copy the script) or as a template from a repository resource pinned to a tag
+# (`resources.repositories` with `ref: refs/tags/vX.Y.Z`; this needs a GitHub service
+# connection). Gate PRs with a build-validation branch policy.
+parameters:
+  - name: version   # a plumb tag, e.g. v0.1.0
+    type: string
+  - name: check     # config | import-direction | import-edges
+    type: string
+  - name: root
+    type: string
+    default: "."
+  - name: pythonPath
+    type: string
+    default: src
+
+steps:
+  - script: |
+      set -euo pipefail
+      curl -LsSf https://astral.sh/uv/0.9.0/install.sh | sh
+      export PATH="$HOME/.local/bin:$PATH"
+      PLUMB="git+https://github.com/quiet-development/plumb@${{ parameters.version }}"
+      cd "${{ parameters.root }}"
+      export PYTHONPATH="${{ parameters.pythonPath }}" COLUMNS=200
+      case "${{ parameters.check }}" in
+        config)           uvx --from "$PLUMB" plumb config --check ;;
+        import-direction) uvx --from "$PLUMB" lint-imports --config importlinter.composition.toml --no-cache ;;
+        import-edges)     uvx --from "$PLUMB" lint-imports --config importlinter.edges.toml --no-cache ;;
+        *) echo "unknown check '${{ parameters.check }}'"; exit 2 ;;
+      esac
+    displayName: plumb ${{ parameters.check }}

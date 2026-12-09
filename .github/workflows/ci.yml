@@ -1,0 +1,38 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  # Required status check on main.
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: uv run ruff format --check
+      - run: uv run ruff check
+      - name: plumb's own layers
+        run: uv run lint-imports --no-cache
+      - run: uv run pytest -q
+
+  # The composite Action, run from this checkout against the test target.
+  action:
+    name: action (${{ matrix.check }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        check: [config, import-direction, import-edges]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          check: ${{ matrix.check }}
+          root: tests/fixtures/target
