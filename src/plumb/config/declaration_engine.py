@@ -10,14 +10,8 @@
   layer must agree with it.
 """
 
-from plumb.config.contracts import (
-    LAYOUT_FILE,
-    Declaration,
-    Declarations,
-    DesignDocument,
-    PlumbError,
-    ServiceLayout,
-)
+from plumb.config.contracts import Declaration, Declarations
+from plumb.inputs.contracts import LAYOUT_FILE, DesignDocument, PlumbError, ServiceLayout
 
 
 class DeclarationEngine:

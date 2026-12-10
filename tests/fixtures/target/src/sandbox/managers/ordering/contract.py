@@ -16,5 +16,5 @@ class PlaceOrderResult:
     total_cents: int
 
 
-class OrderingManager(Protocol):
-    def place_order(self, command: PlaceOrderCommand) -> PlaceOrderResult: ...
+class Ordering(Protocol):
+    def place_an_order(self, command: PlaceOrderCommand) -> PlaceOrderResult: ...

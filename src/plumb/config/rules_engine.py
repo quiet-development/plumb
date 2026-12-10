@@ -12,17 +12,8 @@
 
 import json
 
-from plumb.config.contracts import (
-    COMPOSITION_FILE,
-    DESIGN_DIR,
-    EDGES_FILE,
-    LAYOUT_FILE,
-    ConfigText,
-    Declarations,
-    LayoutService,
-    PlumbError,
-    ServiceLayout,
-)
+from plumb.config.contracts import COMPOSITION_FILE, EDGES_FILE, ConfigText, Declarations
+from plumb.inputs.contracts import DESIGN_DIR, LAYOUT_FILE, LayoutService, PlumbError, ServiceLayout
 
 LAYER_ORDER = ("Client", "Manager", "Engine", "ResourceAccess", "Utility")
 GUIDANCE = (

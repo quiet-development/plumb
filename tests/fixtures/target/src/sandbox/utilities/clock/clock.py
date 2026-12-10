@@ -4,5 +4,5 @@ from datetime import UTC, datetime
 
 
 class SystemClock:
-    def now(self) -> datetime:
+    def tell_the_time(self) -> datetime:
         return datetime.now(UTC)

@@ -15,5 +15,5 @@ class DefaultOrderingManager:
         self._orders = orders
         self._clock = clock
 
-    def place_order(self, command: PlaceOrderCommand) -> PlaceOrderResult:
+    def place_an_order(self, command: PlaceOrderCommand) -> PlaceOrderResult:
         raise NotImplementedError

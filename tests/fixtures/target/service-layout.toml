@@ -1,4 +1,5 @@
 # Service layout (T2-D3) for plumb's test target, a copy of the sandbox skeleton.
+# `[services.<S>.contracts]` binds each declared contract to its Protocol (T2-D20 (1)).
 
 root_package = "sandbox"
 
@@ -22,17 +23,29 @@ layer = "Manager"
 package = "sandbox.managers.ordering"
 contract = "sandbox.managers.ordering.contract"
 
+[services.OrderingManager.contracts]
+OrderingManager = "Ordering"
+
 [services.PricingEngine]
 layer = "Engine"
 package = "sandbox.engines.pricing"
 contract = "sandbox.engines.pricing.contract"
+
+[services.PricingEngine.contracts]
+PricingEngine = "PricingEngine"
 
 [services.OrderAccess]
 layer = "ResourceAccess"
 package = "sandbox.access.orders"
 contract = "sandbox.access.orders.contract"
 
+[services.OrderAccess.contracts]
+OrderAccess = "OrderAccess"
+
 [services.Clock]
 layer = "Utility"
 package = "sandbox.utilities.clock"
 contract = "sandbox.utilities.clock.contract"
+
+[services.Clock.contracts]
+Clock = "Clock"
