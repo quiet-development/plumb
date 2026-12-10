@@ -1,5 +1,6 @@
 """DTOs and errors for the inputs both subsystems read: the service layout and design documents."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 LAYERS = ("Client", "Manager", "Engine", "ResourceAccess", "Utility")
@@ -78,3 +79,12 @@ class DesignDocument:
     services: tuple[ServiceRow, ...]  # declaring and referenced rows
     contracts: tuple[ContractRow, ...]  # in document order; () if no Contracts section
     depends_on_maps: frozenset[str]  # maps named in cross-map `Depends on`
+
+
+def declared_services(documents: Iterable[DesignDocument]) -> frozenset[str]:
+    """Every service with a declaring row in a cleared or revising document (T2-D22 (10)).
+
+    The one rule for what is declared: `plumb config` and `plumb conformance` both call it, so
+    the two checks agree. A revising document's body on disk is its last cleared revision.
+    """
+    return frozenset(row.service for d in documents for row in d.services if row.calls is not None)

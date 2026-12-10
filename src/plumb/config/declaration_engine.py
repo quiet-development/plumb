@@ -11,7 +11,13 @@
 """
 
 from plumb.config.contracts import Declaration, Declarations
-from plumb.inputs.contracts import LAYOUT_FILE, DesignDocument, PlumbError, ServiceLayout
+from plumb.inputs.contracts import (
+    LAYOUT_FILE,
+    DesignDocument,
+    PlumbError,
+    ServiceLayout,
+    declared_services,
+)
 
 
 class DeclarationEngine:
@@ -25,13 +31,7 @@ class DeclarationEngine:
         declared: dict[str, Declaration] = {}
         for service in _declared_names(cleared):
             declared[service] = _latest(service, cleared, after)
-        revising = frozenset(
-            row.service
-            for d in documents
-            if d.status == "revising"
-            for row in d.services
-            if row.calls is not None
-        )
+        revising = declared_services(d for d in documents if d.status == "revising")
         return Declarations(declared=declared, revising=revising)
 
 

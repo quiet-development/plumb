@@ -46,8 +46,8 @@ class ReportEngine:
             if findings:
                 lines += ["| Finding | Service | Subject | Detail |", "|---|---|---|---|"]
                 lines += [
-                    f"| {f['finding']} | {f['service'] or ''} | {_code(f['subject'])} "
-                    f"| {f['detail']} |"
+                    f"| {f['finding']} | {_cell(f['service'] or '')} "
+                    f"| {_code(_cell(f['subject']))} | {_cell(f['detail'])} |"
                     for f in findings
                 ]
                 lines.append("")
@@ -56,6 +56,11 @@ class ReportEngine:
                 lines += [f"- {n['service']}: {n['reason']}" for n in surface["not_checked"]]
                 lines.append("")
         return "\n".join(lines)
+
+
+def _cell(text: str) -> str:
+    """A `|` in a table cell is written `\\|`; plumb's document reader reads it back as `|`."""
+    return text.replace("|", "\\|")
 
 
 def _code(subject: str) -> str:

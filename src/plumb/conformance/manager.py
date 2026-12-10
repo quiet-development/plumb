@@ -22,13 +22,13 @@ class ConformanceManager:
         """`plumb conformance <document>` (the conformance check, T2-D2)."""
         layout = self._layout.read()
         target = self._documents.read(document)
-        cleared = [d for d in self._documents.read_all() if d.status == "cleared"]
+        documents = self._documents.read_all()
         code = self._code.graph(layout.root_package)
-        modules = {
-            s.contract: self._code.contract_module(layout.root_package, s.contract)
-            for s in layout.services
-            if s.contract
-        }
-        report = self._surfaces.check(target, layout, cleared, code, modules)
+        with_rows = {row.service for row in target.contracts}
+        modules = self._code.contract_modules(
+            layout.root_package,
+            {s.contract: s.package for s in layout.services if s.contract and s.name in with_rows},
+        )
+        report = self._surfaces.check(target, layout, documents, code, modules)
         record = self._reports.record(report)
         return ConformanceResult(ok=report.ok, json=record, markdown=self._reports.markdown(record))

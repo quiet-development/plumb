@@ -43,7 +43,10 @@ class ClassShape:
 class ContractModule:
     module: str
     found: bool
+    # Classes defined in the module, and re-exports that resolve inside the service's package
+    # (T2-D22 (8)), by the name the module gives them.
     classes: dict[str, ClassShape]
+    outside: dict[str, str]  # a name imported from outside the service's package -> its target
 
 
 # What the check reports.

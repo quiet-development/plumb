@@ -30,6 +30,7 @@ CONTRACTS_HEADER = ("Service", "Contract", "Operation", "Input", "Output", "Type
 NO_CALLS = "none"
 QUEUED = re.compile(r"(.*\S) \(queued\)")
 CROSS_MAP = re.compile(r"([a-z0-9][a-z0-9._-]*):I[1-9]\d*")
+UNESCAPED_BAR = re.compile(r"(?<!\\)\|")
 SEPARATOR = re.compile(r"\|(?:\s*:?-+:?\s*\|)+")
 FIX = "revise the map in wayfinder and Publish again"
 
@@ -152,7 +153,14 @@ def _calls(cell: str) -> tuple[Call, ...]:
 
 
 def _cells(line: str) -> tuple[str, ...]:
-    return tuple(cell.strip() for cell in line.strip().strip("|").split("|"))
+    """A table row's cells, split on unescaped `|` only; `\\|` in a cell reads as `|`.
+
+    The reader doesn't decide whether a cell may hold a `|` (T2-D22 (11)).
+    """
+    row = line.strip()
+    row = row.removeprefix("|")
+    row = row[:-1] if row.endswith("|") and not row.endswith("\\|") else row
+    return tuple(cell.strip().replace("\\|", "|") for cell in UNESCAPED_BAR.split(row))
 
 
 def _list(cell: str) -> list[str]:

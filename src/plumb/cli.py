@@ -58,7 +58,11 @@ def _conformance(root: Path, document: str, json_path: Path | None) -> int:
         print(f"plumb: {exc}", file=sys.stderr)
         return 2
     if json_path:
-        json_path.write_text(result.json, encoding="utf-8")
+        try:
+            json_path.write_text(result.json, encoding="utf-8")
+        except OSError as exc:
+            print(f"plumb: can't write --json {json_path}: {exc.strerror}", file=sys.stderr)
+            return 2
     print(result.markdown)
     return 0 if result.ok else 1
 

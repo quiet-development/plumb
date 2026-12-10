@@ -98,21 +98,35 @@ the record and the Markdown is rendered from it. Per surface, the record has `fi
 
 | Surface | Match | Surplus | Shortfall |
 |---|---|---|---|
-| Modules | a declaring row whose package exists | a service package under a layer container that no cleared document declares | a declaring row with no package, or no layout entry |
-| Call edges | B is in A's `Calls` and A's code imports B | A's code imports B; B is not in A's `Calls` | B is in A's `Calls`; A's code doesn't import B |
+| Modules | a declaring row whose package exists | a service package that no cleared or revising document declares; any other package under a layer container that is not an exemption or a grouping package | a declaring row with no package, or no layout entry |
+| Call edges | B is in A's `Calls` and A's code imports B | A's code imports B; B is not in A's `Calls` | B is in A's `Calls`; A's code doesn't import B, or B has no layout entry |
 | Operations | a Contracts row whose method has the declared name, Input and Output | a public method on a bound Protocol that no row declares; any public method of an unbound Protocol in the contract module | a Contracts row with no method of that name, or one whose types differ |
 
+- **Modules** are scanned from each layer container down (T2-D22 (9)). Each package under it is
+  a layout service package (stop: a surplus if no cleared or revising document declares it), an
+  exemption package from `[exemptions]` (stop), a grouping package, which is a proper ancestor
+  of a service package (look inside it; never a finding), or anything else (a surplus). What is
+  declared is one rule, shared with `plumb config` (T2-D22 (10)): a declaring row in a cleared
+  or revising document. A revising document's body is its last cleared revision.
 - **Call edges** are read with grimp, for each declaring row A, from every module in A's
   package to any module in another service's package. The composition root is not a service,
   so it has no edges here.
 - **Operations** are read with griffe, statically (T2-D20, T2-D21). The layout binds each
   declared contract to a class in the service's contract module
   (`[services.<S>.contracts] <Contract> = "<Class>"`); a class rename changes the layout only.
+  A class the contract module re-exports (`from ._proto import Ordering`) counts if it resolves
+  inside the service's package; one that resolves outside it is a shortfall per operation, with
+  that target in the detail; one griffe can't resolve is not found (T2-D22 (8)). The unbound
+  Protocol scan reads the same set.
   An operation's method name is the operation with spaces replaced by `_` (`place an order` ->
   `place_an_order`). Its identity is the name, the annotation of its one parameter besides
   `self` (none if Input is blank) and its return annotation (`None` if Output is blank). A
   mismatch in any part is one shortfall (the declared operation) and one surplus (the built
-  method).
+  method). Annotations match as written: `PlaceOrderResult | None` does not match
+  `Optional[PlaceOrderResult]` (T2-D22 (11)).
+- **Table cells** may hold an escaped `\|`, which reads as `|` (T2-D22 (11)); the report escapes
+  a `|` in its own cells the same way. Whether a Contracts cell may hold a union is
+  DESIGN-FORMAT's question (T2-opname), not the reader's.
 - **A built method that no operation name maps to** (for example `placeOrder`, which no
   lowercase words separated by spaces produce) is a surplus like any undeclared method. Its
   detail says "no conforming operation name maps to this method", so the triage can tell it
@@ -122,8 +136,12 @@ the record and the Markdown is rendered from it. Per surface, the record has `fi
   package is not found (its modules finding is the shortfall).
 - **Input errors (exit 2):** the document is not cleared; an operation name is not lowercase
   words separated by single spaces, or is not unique in its service; a declared contract has no
-  binding; a bound class is not a `typing.Protocol` (T2-D21 (4)).
-- A service's contracts come only from this document (T2-D21 (2)).
+  binding; a bound class is not a `typing.Protocol` (T2-D21 (4)); `--json` names a file that
+  can't be written.
+- A service's contracts come only from this document (T2-D21 (2)). plumb reads only the
+  contract modules of services with Contracts rows in it, from one griffe load.
+- **Not covered:** a grouping package's `__init__.py` can hold code or re-exports that make it a
+  facade over its services. The modules surface doesn't see that (T2-D22 (9)).
 
 ## Design notes
 

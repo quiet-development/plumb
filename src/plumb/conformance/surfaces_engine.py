@@ -30,6 +30,7 @@ from plumb.inputs.contracts import (
     PlumbError,
     ServiceLayout,
     ServiceRow,
+    declared_services,
 )
 
 # T2-D21 (6): words of a lowercase ASCII letter then lowercase letters or digits, single spaces.
@@ -50,7 +51,7 @@ class SurfacesEngine:
         self,
         document: DesignDocument,
         layout: ServiceLayout,
-        cleared: Iterable[DesignDocument],
+        documents: Iterable[DesignDocument],
         code: CodeGraph,
         contract_modules: dict[str, ContractModule],
     ) -> ConformanceReport:
@@ -58,14 +59,12 @@ class SurfacesEngine:
             raise PlumbError(f"{document.path}: status is {document.status}; check a cleared one")
         _check_operation_names(document)
         declaring = [row for row in document.services if row.calls is not None]
-        declared_anywhere = {
-            row.service for doc in cleared for row in doc.services if row.calls is not None
-        } | {row.service for row in declaring}
+        declared = declared_services([*documents, document])
         return ConformanceReport(
             document=document.path,
             map=document.map,
             surfaces={
-                MODULES: _modules(declaring, layout, code, declared_anywhere),
+                MODULES: _modules(declaring, layout, code, declared),
                 CALL_EDGES: _call_edges(declaring, layout, code),
                 OPERATIONS: _operations(declaring, document, layout, code, contract_modules),
             },
@@ -82,7 +81,7 @@ def _built(layout: ServiceLayout, code: CodeGraph, name: str) -> LayoutService |
 
 
 def _modules(
-    declaring: list[ServiceRow], layout: ServiceLayout, code: CodeGraph, declared: set[str]
+    declaring: list[ServiceRow], layout: ServiceLayout, code: CodeGraph, declared: frozenset[str]
 ) -> Surface:
     findings = []
     for row in declaring:
@@ -93,15 +92,38 @@ def _modules(
             findings.append(Finding(SHORTFALL, row.service, subject, built.reason))
         else:
             findings.append(Finding(MATCH, row.service, built.package))
-    owners = {s.package: s.name for s in layout.services}
-    containers = set(layout.layer_packages.values())
-    for module in sorted(code.modules):
-        parent = module.rpartition(".")[0]
-        owner = owners.get(module)
-        if parent in containers and owner not in declared:
-            reason = "no cleared document declares " + (owner or "a service here")
-            findings.append(Finding(SURPLUS, owner, module, reason))
+    findings += _undeclared_packages(layout, code, declared)
     return Surface(findings=tuple(findings), not_checked=())
+
+
+def _undeclared_packages(
+    layout: ServiceLayout, code: CodeGraph, declared: frozenset[str]
+) -> list[Finding]:
+    """The surplus scan (T2-D22 (9)). Under each layer container, every module is one of: a
+    layout service package (stop; a surplus if no document declares it), an exemption package
+    (stop), a grouping package, a proper ancestor of a service package (recurse into it), or
+    anything else (a surplus).
+    """
+    owners = {s.package: s.name for s in layout.services}
+    exempt = {e.package for e in (layout.composition_root, *layout.exemptions)}
+    findings = []
+    stack = sorted(set(layout.layer_packages.values()), reverse=True)
+    while stack:
+        parent = stack.pop()
+        children = sorted(m for m in code.modules if m.rpartition(".")[0] == parent)
+        for module in reversed(children):
+            if module in exempt:
+                continue
+            if module in owners:
+                if owners[module] not in declared:
+                    reason = f"no cleared or revising document declares {owners[module]}"
+                    findings.append(Finding(SURPLUS, owners[module], module, reason))
+            elif any(_within(p, module) for p in owners):
+                stack.append(module)
+            else:
+                reason = "not a layout service, exemption or grouping package"
+                findings.append(Finding(SURPLUS, None, module, reason))
+    return sorted(findings, key=lambda f: f.subject)
 
 
 def _within(module: str, package: str) -> bool:
@@ -125,11 +147,14 @@ def _call_edges(declaring: list[ServiceRow], layout: ServiceLayout, code: CodeGr
         }
         calls = [c.callee for c in row.calls or ()]
         for callee in calls:
-            findings.append(
-                Finding(MATCH, row.service, callee)
-                if callee in imported
-                else Finding(SHORTFALL, row.service, callee, "in Calls; the code doesn't import it")
-            )
+            if callee in imported:
+                findings.append(Finding(MATCH, row.service, callee))
+            elif layout.service(callee) is None:
+                reason = f"no [services.{callee}] in {LAYOUT_FILE}"
+                findings.append(Finding(SHORTFALL, row.service, callee, reason))
+            else:
+                reason = "in Calls; the code doesn't import it"
+                findings.append(Finding(SHORTFALL, row.service, callee, reason))
         for callee in sorted(imported - set(calls)):
             findings.append(Finding(SURPLUS, row.service, callee, "imported; not in Calls"))
     return Surface(findings=tuple(findings), not_checked=tuple(not_checked))
@@ -188,7 +213,11 @@ def _service_operations(
         cls = service.bindings[r.contract]
         shape = bound[cls]
         if shape is None:
-            reason = f"class {cls} not found in {module.module}"
+            reason = (
+                f"{cls} resolves to {module.outside[cls]}, outside {service.package}"
+                if cls in module.outside
+                else f"class {cls} not found in {module.module}"
+            )
             findings.append(Finding(SHORTFALL, service.name, _declared(r), reason))
             continue
         method = next((m for m in shape.methods if m.name == method_name(r.operation)), None)

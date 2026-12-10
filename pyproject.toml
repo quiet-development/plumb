@@ -51,3 +51,9 @@ layers = [
     "plumb.config.contracts | plumb.conformance.contracts",
     "plumb.inputs.contracts",
 ]
+
+[[tool.importlinter.contracts]]
+id = "subsystems"
+name = "plumb subsystems are independent"
+type = "independence"
+modules = ["plumb.config", "plumb.conformance"]

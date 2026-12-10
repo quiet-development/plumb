@@ -40,28 +40,66 @@ class CodeAccess:
             },
         )
 
-    def contract_module(self, root_package: str, module: str) -> ContractModule:
+    def contract_modules(
+        self, root_package: str, wanted: dict[str, str]
+    ) -> dict[str, ContractModule]:
+        """Reads each contract module in `wanted` (contract module -> its service's package).
+
+        One griffe load of the root package serves every module (review fix 7).
+        """
+        if not wanted:
+            return {}
+        loader = griffe.GriffeLoader(
+            search_paths=[str(self._source(root_package))], allow_inspection=False
+        )
         try:
-            loaded = griffe.load(
-                module, search_paths=[str(self._source(root_package))], allow_inspection=False
-            )
-        except (ImportError, KeyError, griffe.GriffeError):  # KeyError: no such submodule
-            return ContractModule(module=module, found=False, classes={})
-        classes = {
-            name: _class(obj)
-            for name, obj in loaded.members.items()
-            if not obj.is_alias and obj.is_class
+            loader.load(root_package)
+        except (ImportError, griffe.GriffeError):
+            return {m: ContractModule(m, False, {}, {}) for m in wanted}
+        return {
+            m: _contract_module(loader.modules_collection, m, package)
+            for m, package in wanted.items()
         }
-        return ContractModule(module=module, found=True, classes=classes)
 
     def _source(self, root_package: str) -> Path:
         src = self._root / "src"
         return src if (src / root_package).is_dir() else self._root
 
 
-def _class(cls: griffe.Class) -> ClassShape:
+def _contract_module(
+    collection: griffe.ModulesCollection, module: str, package: str
+) -> ContractModule:
+    try:
+        loaded = collection[module]
+    except KeyError:  # no such submodule
+        return ContractModule(module, False, {}, {})
+    classes, outside = {}, {}
+    for name, obj in loaded.members.items():
+        if not obj.is_alias:
+            if obj.is_class:
+                classes[name] = _class(obj, name)
+            continue
+        # T2-D22 (8): a re-export counts only if it resolves inside the service's package.
+        try:
+            target = obj.final_target
+        except griffe.AliasResolutionError:
+            if not _inside(obj.target_path, package):
+                outside[name] = obj.target_path
+            continue  # unresolved inside the package: not found, never guessed
+        if not _inside(target.path, package):
+            outside[name] = target.path
+        elif target.is_class:
+            classes[name] = _class(target, name)
+    return ContractModule(module, True, classes, outside)
+
+
+def _inside(path: str, package: str) -> bool:
+    return path == package or path.startswith(package + ".")
+
+
+def _class(cls: griffe.Class, name: str) -> ClassShape:
     return ClassShape(
-        name=cls.name,
+        name=name,
         is_protocol=any(getattr(b, "canonical_path", str(b)) in PROTOCOLS for b in cls.bases),
         methods=tuple(
             _method(obj)
