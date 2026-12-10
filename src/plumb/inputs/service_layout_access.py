@@ -6,9 +6,9 @@ from pathlib import Path
 from plumb.inputs.contracts import (
     LAYERS,
     LAYOUT_FILE,
-    Exemption,
     LayoutService,
     PlumbError,
+    ReasonedPackage,
     ServiceLayout,
 )
 
@@ -43,10 +43,10 @@ def _layout(data: dict) -> ServiceLayout:
     return ServiceLayout(
         root_package=root,
         layer_packages=layer_packages,
-        composition_root=_exemption("composition_root", data.get("composition_root"), root),
+        composition_root=_reasoned("composition_root", data.get("composition_root"), root),
         services=services,
         exemptions=tuple(
-            _exemption(f"exemptions.{name}", body, root)
+            _reasoned(f"exemptions.{name}", body, root)
             for name, body in data.get("exemptions", {}).items()
         ),
     )
@@ -86,11 +86,11 @@ def _bindings(table: object, contract: str | None, where: str) -> dict[str, str]
     return dict(table)
 
 
-def _exemption(where: str, body: object, root: str) -> Exemption:
+def _reasoned(where: str, body: object, root: str) -> ReasonedPackage:
     if not isinstance(body, dict):
         raise PlumbError(f"{LAYOUT_FILE}: no [{where}]")
     reason = _text(body, "reason", f"[{where}]")
-    return Exemption(
+    return ReasonedPackage(
         name=where, package=_under(root, _text(body, "package", where), where), reason=reason
     )
 

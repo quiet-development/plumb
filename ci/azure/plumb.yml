@@ -3,9 +3,9 @@
 # (`resources.repositories` with `ref: refs/tags/vX.Y.Z`; this needs a GitHub service
 # connection). Gate PRs with a build-validation branch policy.
 parameters:
-  - name: version   # a plumb tag, e.g. v0.1.0
+  - name: version   # a plumb tag, e.g. v0.3.0
     type: string
-  - name: check     # config | import-direction | import-edges
+  - name: check     # config | composition-rules | edge-rules
     type: string
   - name: root
     type: string
@@ -23,9 +23,9 @@ steps:
       cd "${{ parameters.root }}"
       export PYTHONPATH="${{ parameters.pythonPath }}" COLUMNS=200
       case "${{ parameters.check }}" in
-        config)           uvx --from "$PLUMB" plumb config --check ;;
-        import-direction) uvx --from "$PLUMB" lint-imports --config importlinter.composition.toml --no-cache ;;
-        import-edges)     uvx --from "$PLUMB" lint-imports --config importlinter.edges.toml --no-cache ;;
+        config)            uvx --from "$PLUMB" plumb config --check ;;
+        composition-rules) uvx --from "$PLUMB" lint-imports --config importlinter.composition.toml --no-cache ;;
+        edge-rules)        uvx --from "$PLUMB" lint-imports --config importlinter.edges.toml --no-cache ;;
         *) echo "unknown check '${{ parameters.check }}'"; exit 2 ;;
       esac
     displayName: plumb ${{ parameters.check }}

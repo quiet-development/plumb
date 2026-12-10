@@ -1,5 +1,5 @@
-"""Composition root: the one place that imports implementations, to wire each service to its
-callees. It is the layer map's one standing exemption (DB-D22)."""
+"""Composition root: it wires each service to its callees, so it is the one package that
+imports implementation modules (DB-D22)."""
 
 from sandbox.access.orders.access import InMemoryOrderAccess
 from sandbox.clients.console.app import Console

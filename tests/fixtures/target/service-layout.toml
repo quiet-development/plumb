@@ -12,7 +12,7 @@ Utility = "sandbox.utilities"
 
 [composition_root]
 package = "sandbox.composition"
-reason = "The composition root wires each service to its callees, so it imports every implementation module. It is the one standing exemption."
+reason = "The composition root wires each service to its callees, so it is the one package that imports implementation modules."
 
 [services.Console]
 layer = "Client"

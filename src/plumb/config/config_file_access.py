@@ -18,7 +18,7 @@ class ConfigFileAccess:
         )
 
     def committed_edge_rules(self) -> list[dict]:
-        """The committed allow-list's import rules (import-linter contracts), or none."""
+        """The committed edge rules (import-linter contracts), or none."""
         text = self._text(EDGES_FILE)
         if not text:
             return []

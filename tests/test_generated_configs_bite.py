@@ -37,7 +37,7 @@ FIXTURES = [
     Fixture(
         "client-calls-non-manager",
         {"sandbox/clients/console/app.py": "import sandbox.engines.pricing.contract\n"},
-        [(COMPOSITION, "Clients call Managers only")],
+        [(COMPOSITION, "Clients call Managers and Utilities only")],
     ),
     Fixture(
         "manager-calls-manager",

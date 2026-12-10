@@ -26,7 +26,9 @@ class LayoutService:
 
 
 @dataclass(frozen=True, slots=True)
-class Exemption:
+class ReasonedPackage:
+    """A package the layout names with its reason: the composition root, or an exemption."""
+
     name: str
     package: str
     reason: str
@@ -35,10 +37,10 @@ class Exemption:
 @dataclass(frozen=True, slots=True)
 class ServiceLayout:
     root_package: str
-    layer_packages: dict[str, str]  # layer -> container package
-    composition_root: Exemption
+    layer_packages: dict[str, str]  # layer -> layer package
+    composition_root: ReasonedPackage
     services: tuple[LayoutService, ...]  # in file order
-    exemptions: tuple[Exemption, ...]  # other than the composition root
+    exemptions: tuple[ReasonedPackage, ...]  # never the composition root
 
     def service(self, name: str) -> LayoutService | None:
         return next((s for s in self.services if s.name == name), None)
