@@ -4,17 +4,11 @@ import difflib
 from pathlib import Path
 
 from plumb.config.config_file_access import ConfigFileAccess
-from plumb.config.contracts import (
-    COMPOSITION_FILE,
-    EDGES_FILE,
-    CheckReport,
-    ConfigText,
-    StaleFile,
-)
+from plumb.config.contracts import COMPOSITION_FILE, EDGES_FILE, CheckReport, ConfigText, StaleFile
 from plumb.config.declaration_engine import DeclarationEngine
-from plumb.config.design_document_access import DesignDocumentAccess
 from plumb.config.rules_engine import RulesEngine
-from plumb.config.service_layout_access import ServiceLayoutAccess
+from plumb.inputs.design_document_access import DesignDocumentAccess
+from plumb.inputs.service_layout_access import ServiceLayoutAccess
 
 
 class ConfigManager:

@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 # One pin moves the generator and the checker together.
 dependencies = [
+    "griffelib>=2.4,<2.5",
     "import-linter==2.15",
 ]
 
@@ -32,7 +33,9 @@ extend-select = ["E", "F", "I", "INP", "UP", "B"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
-# plumb's own layers: Client -> Manager -> Engines -> Access, contracts importable by all.
+# plumb's own layers: Client -> Managers -> Engines -> Access, contracts importable by all.
+# Two subsystems, each entered through its Manager; they share only plumb.inputs (Access and its
+# contract module), never each other.
 [tool.importlinter]
 root_package = "plumb"
 
@@ -42,8 +45,15 @@ name = "plumb layers"
 type = "layers"
 layers = [
     "plumb.cli",
-    "plumb.config.manager",
-    "plumb.config.declaration_engine | plumb.config.rules_engine",
-    "plumb.config.design_document_access | plumb.config.service_layout_access | plumb.config.config_file_access",
-    "plumb.config.contracts",
+    "plumb.config.manager | plumb.conformance.manager",
+    "plumb.config.declaration_engine | plumb.config.rules_engine | plumb.conformance.surfaces_engine | plumb.conformance.report_engine",
+    "plumb.inputs.design_document_access | plumb.inputs.service_layout_access | plumb.config.config_file_access | plumb.conformance.code_access",
+    "plumb.config.contracts | plumb.conformance.contracts",
+    "plumb.inputs.contracts",
 ]
+
+[[tool.importlinter.contracts]]
+id = "subsystems"
+name = "plumb subsystems are independent"
+type = "independence"
+modules = ["plumb.config", "plumb.conformance"]

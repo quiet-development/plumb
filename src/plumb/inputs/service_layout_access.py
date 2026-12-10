@@ -3,7 +3,7 @@
 import tomllib
 from pathlib import Path
 
-from plumb.config.contracts import (
+from plumb.inputs.contracts import (
     LAYERS,
     LAYOUT_FILE,
     Exemption,
@@ -65,7 +65,25 @@ def _service(name: str, body: dict, root: str, layer_packages: dict[str, str]) -
         contract = _under(package, str(contract), where)
     elif layer != "Client":
         raise PlumbError(f"{LAYOUT_FILE} {where}: a {layer} needs a contract module")
-    return LayoutService(name=name, layer=layer, package=package, contract=contract)
+    return LayoutService(
+        name=name,
+        layer=layer,
+        package=package,
+        contract=contract,
+        bindings=_bindings(body.get("contracts", {}), contract, f"[services.{name}.contracts]"),
+    )
+
+
+def _bindings(table: object, contract: str | None, where: str) -> dict[str, str]:
+    """`<Contract> = "<Class>"`: the class in the contract module that a contract is bound to."""
+    if not isinstance(table, dict):
+        raise PlumbError(f"{LAYOUT_FILE} {where}: not a table of contract = class")
+    if table and contract is None:
+        raise PlumbError(f"{LAYOUT_FILE} {where}: a service with no contract module binds none")
+    for name, cls in table.items():
+        if not isinstance(cls, str) or not cls.isidentifier():
+            raise PlumbError(f"{LAYOUT_FILE} {where}: {name} = {cls!r} is not a class name")
+    return dict(table)
 
 
 def _exemption(where: str, body: object, root: str) -> Exemption:

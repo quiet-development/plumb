@@ -10,8 +10,10 @@ layers (Client, Manager, Engine, ResourceAccess, Utility). Its design documents 
 | `plumb config --check` | the config check | every PR | a stale config (exit 1, with a diff) |
 | `lint-imports --config importlinter.composition.toml` | the import-direction check | every PR | forbidden imports: composition rules |
 | `lint-imports --config importlinter.edges.toml` | the import-direction check, allow-list | every PR (advisory until calibrated) | imports of undeclared edges |
+| `plumb conformance <document>` | the conformance check | once per delivered map | a match, surplus or shortfall per finding, on three surfaces (exit 1 if any finding is not a match) |
 
-Exit codes for `plumb`: 0 ok, 1 stale config, 2 input error (the message says what to fix).
+Exit codes for `plumb`: 0 ok; 1 a stale config, or a conformance finding that is not a match;
+2 an input error (the message says what to fix).
 plumb pins `import-linter==2.15`, so one tag moves the generator and the checker together.
 
 ## Use it
@@ -60,6 +62,9 @@ layer = "Manager"
 package = "sandbox.managers.ordering"
 contract = "sandbox.managers.ordering.contract"   # every layer but Client
 
+[services.OrderingManager.contracts]  # each declared contract -> its Protocol in the contract module
+OrderingManager = "Ordering"
+
 [exemptions.<name>]           # optional; each needs a reason
 package = "sandbox.<package>"
 reason = "..."
@@ -84,6 +89,60 @@ The allow-list (DB-D22), for each service B with a declaration:
 
 An allow-list fails closed: a package the layout doesn't list is never an allowed importer.
 
+## The conformance check
+
+`plumb conformance docs/design/<map>.md` compares one cleared design document with the code, once
+per delivered map (T2-D2). It prints Markdown; `--json <file>` also writes the record. The JSON is
+the record and the Markdown is rendered from it. Per surface, the record has `findings` (each a
+`match`, `surplus` or `shortfall`) and `not_checked` beside them.
+
+| Surface | Match | Surplus | Shortfall |
+|---|---|---|---|
+| Modules | a declaring row whose package exists | a service package that no cleared or revising document declares; any other package under a layer container that is not an exemption or a grouping package | a declaring row with no package, or no layout entry |
+| Call edges | B is in A's `Calls` and A's code imports B | A's code imports B; B is not in A's `Calls` | B is in A's `Calls`; A's code doesn't import B, or B has no layout entry |
+| Operations | a Contracts row whose method has the declared name, Input and Output | a public method on a bound Protocol that no row declares; any public method of an unbound Protocol in the contract module | a Contracts row with no method of that name, or one whose types differ |
+
+- **Modules** are scanned from each layer container down (T2-D22 (9)). Each package under it is
+  a layout service package (stop: a surplus if no cleared or revising document declares it), an
+  exemption package from `[exemptions]` (stop), a grouping package, which is a proper ancestor
+  of a service package (look inside it; never a finding), or anything else (a surplus). What is
+  declared is one rule, shared with `plumb config` (T2-D22 (10)): a declaring row in a cleared
+  or revising document. A revising document's body is its last cleared revision.
+- **Call edges** are read with grimp, for each declaring row A, from every module in A's
+  package to any module in another service's package. The composition root is not a service,
+  so it has no edges here.
+- **Operations** are read with griffe, statically (T2-D20, T2-D21). The layout binds each
+  declared contract to a class in the service's contract module
+  (`[services.<S>.contracts] <Contract> = "<Class>"`); a class rename changes the layout only.
+  A class the contract module re-exports (`from ._proto import Ordering`) counts if it resolves
+  inside the service's package; one that resolves outside it is a shortfall per operation, with
+  that target in the detail; one griffe can't resolve is not found (T2-D22 (8)). The unbound
+  Protocol scan reads the same set.
+  An operation's method name is the operation with spaces replaced by `_` (`place an order` ->
+  `place_an_order`). Its identity is the name, the annotation of its one parameter besides
+  `self` (none if Input is blank) and its return annotation (`None` if Output is blank). A
+  mismatch in any part is one shortfall (the declared operation) and one surplus (the built
+  method). Annotations match as written: `PlaceOrderResult | None` does not match
+  `Optional[PlaceOrderResult]` (T2-D22 (11)).
+- **Table cells** may hold an escaped `\|`, which reads as `|` (T2-D22 (11)); the report escapes
+  a `|` in its own cells the same way. Whether a Contracts cell may hold a union is
+  DESIGN-FORMAT's question (T2-opname), not the reader's.
+- **A built method that no operation name maps to** (for example `placeOrder`, which no
+  lowercase words separated by spaces produce) is a surplus like any undeclared method. Its
+  detail says "no conforming operation name maps to this method", so the triage can tell it
+  from an operation the document forgot.
+- **Not checked** is a record with its reason, never a finding and never a match: a service with
+  no Contracts rows in this document; a Client (it has no contract module); a service whose
+  package is not found (its modules finding is the shortfall).
+- **Input errors (exit 2):** the document is not cleared; an operation name is not lowercase
+  words separated by single spaces, or is not unique in its service; a declared contract has no
+  binding; a bound class is not a `typing.Protocol` (T2-D21 (4)); `--json` names a file that
+  can't be written.
+- A service's contracts come only from this document (T2-D21 (2)). plumb reads only the
+  contract modules of services with Contracts rows in it, from one griffe load.
+- **Not covered:** a grouping package's `__init__.py` can hold code or re-exports that make it a
+  facade over its services. The modules surface doesn't see that (T2-D22 (9)).
+
 ## Design notes
 
 - **Declarations.** A service's declaration is the `Calls` cell of its declaring row: a row for
@@ -100,13 +159,16 @@ An allow-list fails closed: a package the layout doesn't list is never an allowe
   cleared again. Declarations of its callees come from cleared documents only.
 - **Layers.** The design document is authoritative for the layer of any service it names; the
   layout's layer applies to rules-only services. plumb fails if the two disagree (T2-D3).
-- **Its own reader.** plumb reads only the front matter, Services and Increments, and fails on
-  anything it can't read (T2-D10: version 2 only). It doesn't import design-to-board's reader:
-  that lives in another repo and trust domain, changes with design-to-board's checks, and
-  validates far more than plumb needs. design-to-board runs the format's checks before a
+- **Two subsystems.** `plumb.config` and `plumb.conformance` each have one Manager, and the
+  CLI enters each through it. They share only `plumb.inputs`, the layout and document readers
+  and their contract module.
+- **Its own reader.** plumb reads only the front matter, Services, Contracts and Increments,
+  and fails on anything it can't read (T2-D10: version 2 only). It doesn't import
+  design-to-board's reader: that lives in another repo and trust domain, changes with
+  design-to-board's checks, and validates far more than plumb needs. design-to-board runs the format's checks before a
   document is cleared.
-- **Only the generator reads documents.** The import-direction check reads only the generated
-  config and the code (T2-D2, framing (b)).
+- **The import-direction check reads no documents.** It reads only the generated config and
+  the code (T2-D2, framing (b)). The generator and the conformance check read documents.
 - **The comment above each service's rules names the service only.** A service moving between
   documents, or between cleared and revising, changes no text unless a rule changes.
 
@@ -116,9 +178,10 @@ An allow-list fails closed: a package the layout doesn't list is never an allowe
 uv sync
 uv run pytest -q
 uv run ruff check && uv run ruff format --check
-uv run lint-imports            # plumb's own layers: cli -> manager -> engines -> access
+uv run lint-imports            # plumb's own layers: cli -> managers -> engines -> access
 ```
 
 `tests/fixtures/target` is a copy of the sandbox skeleton (`quiet-development/squadra-sandbox`)
-with its configs generated by plumb. After a change to what plumb generates, run
+with its configs generated by plumb. Its method names match the document's operation names,
+and the layout binds every contract. After a change to what plumb generates, run
 `uv run plumb config --root tests/fixtures/target`.

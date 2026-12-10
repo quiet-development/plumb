@@ -3,7 +3,8 @@
 import tomllib
 from pathlib import Path
 
-from plumb.config.contracts import COMPOSITION_FILE, EDGES_FILE, ConfigText, PlumbError
+from plumb.config.contracts import COMPOSITION_FILE, EDGES_FILE, ConfigText
+from plumb.inputs.contracts import PlumbError
 
 
 class ConfigFileAccess:

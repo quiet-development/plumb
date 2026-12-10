@@ -4,5 +4,5 @@ from sandbox.access.orders.contract import OrderRow, RecordOrderSpec
 
 
 class InMemoryOrderAccess:
-    def record(self, spec: RecordOrderSpec) -> OrderRow:
+    def record_an_order(self, spec: RecordOrderSpec) -> OrderRow:
         raise NotImplementedError

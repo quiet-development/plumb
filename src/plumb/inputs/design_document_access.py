@@ -1,17 +1,19 @@
 """Reads `wayfinder-design/2` documents in `docs/design/` (T2-D10: version 2 only).
 
-plumb reads only the front matter, Services and Increments: a service's declaring rows and
-their `Calls`, every increment's `Touches` (live and withdrawn, T2-D11 (1)), and cross-map
-`Depends on`. It doesn't run design-to-board's checks; it fails on anything it can't read.
+plumb reads only the front matter, Services, Contracts and Increments: a service's declaring rows
+and their `Calls`, the Contracts rows (the section is optional), every increment's `Touches` (live
+and withdrawn, T2-D11 (1)), and cross-map `Depends on`. It doesn't run design-to-board's checks; it
+fails on anything it can't read.
 """
 
 import re
 from pathlib import Path
 
-from plumb.config.contracts import (
+from plumb.inputs.contracts import (
     DESIGN_DIR,
     LAYERS,
     Call,
+    ContractRow,
     DesignDocument,
     PlumbError,
     ServiceRow,
@@ -24,22 +26,31 @@ INCREMENTS_HEADER = (
     "ID", "Increment", "Kind", "Pulse", "Touches",
     "Depends on", "Order", "Decided by", "Published",
 )  # fmt: skip
+CONTRACTS_HEADER = ("Service", "Contract", "Operation", "Input", "Output", "Type pair")
 NO_CALLS = "none"
 QUEUED = re.compile(r"(.*\S) \(queued\)")
 CROSS_MAP = re.compile(r"([a-z0-9][a-z0-9._-]*):I[1-9]\d*")
+UNESCAPED_BAR = re.compile(r"(?<!\\)\|")
 SEPARATOR = re.compile(r"\|(?:\s*:?-+:?\s*\|)+")
 FIX = "revise the map in wayfinder and Publish again"
 
 
 class DesignDocumentAccess:
     def __init__(self, root: Path) -> None:
-        self._root = root
-        self._dir = root / DESIGN_DIR
+        self._root = root.resolve()
+        self._dir = self._root / DESIGN_DIR
 
     def read_all(self) -> tuple[DesignDocument, ...]:
         if not self._dir.is_dir():
             return ()
         return tuple(self._read(path) for path in sorted(self._dir.glob("*.md")))
+
+    def read(self, document: str) -> DesignDocument:
+        """One document, by its path relative to the target root."""
+        path = (self._root / document).resolve()
+        if not path.is_file() or not path.is_relative_to(self._root):
+            raise PlumbError(f"{document}: not a file in the target repo")
+        return self._read(path)
 
     def _read(self, path: Path) -> DesignDocument:
         rel = path.relative_to(self._root).as_posix()
@@ -47,6 +58,9 @@ class DesignDocumentAccess:
         front = _front_matter(lines, rel)
         services = _table(lines, "## Services", SERVICES_HEADER, rel)
         increments = _table(lines, "## Increments", INCREMENTS_HEADER, rel)
+        contracts = (
+            _table(lines, "## Contracts", CONTRACTS_HEADER, rel) if "## Contracts" in lines else []
+        )
         touched = {name for row in increments for name in _list(row[4])}
         cross_maps = {
             m.group(1)
@@ -62,11 +76,15 @@ class DesignDocumentAccess:
             for call in row.calls or ():
                 if call.callee not in named:
                     _fail(rel, f"{row.service} calls {call.callee}, which has no Services row")
+        for row in contracts:
+            if row[0] not in named:
+                _fail(rel, f"a Contracts row names {row[0]}, which has no Services row")
         return DesignDocument(
             path=rel,
             map=front["map"],
             status=front["status"],
             services=rows,
+            contracts=tuple(ContractRow(*row[:5]) for row in contracts),
             depends_on_maps=frozenset(cross_maps - {front["map"]}),
         )
 
@@ -135,7 +153,14 @@ def _calls(cell: str) -> tuple[Call, ...]:
 
 
 def _cells(line: str) -> tuple[str, ...]:
-    return tuple(cell.strip() for cell in line.strip().strip("|").split("|"))
+    """A table row's cells, split on unescaped `|` only; `\\|` in a cell reads as `|`.
+
+    The reader doesn't decide whether a cell may hold a `|` (T2-D22 (11)).
+    """
+    row = line.strip()
+    row = row.removeprefix("|")
+    row = row[:-1] if row.endswith("|") and not row.endswith("\\|") else row
+    return tuple(cell.strip().replace("\\|", "|") for cell in UNESCAPED_BAR.split(row))
 
 
 def _list(cell: str) -> list[str]:

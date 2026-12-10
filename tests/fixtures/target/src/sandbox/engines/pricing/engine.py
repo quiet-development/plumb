@@ -4,5 +4,5 @@ from sandbox.engines.pricing.contract import PricingFacts, PricingPlan
 
 
 class FlatPricingEngine:
-    def price(self, facts: PricingFacts) -> PricingPlan:
+    def price_an_order(self, facts: PricingFacts) -> PricingPlan:
         raise NotImplementedError

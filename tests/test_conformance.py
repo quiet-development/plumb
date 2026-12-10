@@ -1,0 +1,522 @@
+"""`plumb conformance <document>`: the conformance check, proved on seeded fixtures (DB-D23).
+
+Each test seeds known defects into a copy of the test target and asserts the check reports
+exactly those and nothing else: every other finding is a match.
+"""
+
+import hashlib
+import json
+from collections.abc import Callable
+from pathlib import Path
+
+from plumb.cli import main
+
+# make_target is provided by tests/conftest.py
+
+DOC = "docs/design/skeleton.md"
+SRC = "src/sandbox"
+ORDERING = f"{SRC}/managers/ordering/contract.py"
+NO_ROWS = "no Contracts rows in this design document"
+PRICE_ROW = (
+    "| PricingEngine | PricingEngine | price an order | PricingFacts | PricingPlan | Facts→Plan |\n"
+)
+CONSOLE = ("operations", "Console", "a Client has no contract module")
+
+Target = Callable[..., Path]
+
+
+def _edit(root: Path, rel: str, old: str, new: str) -> None:
+    path = root / rel
+    text = path.read_text()
+    assert text.count(old) == 1, f"{rel}: {old!r} occurs {text.count(old)} times"
+    path.write_text(text.replace(old, new))
+
+
+def _check(root: Path) -> tuple[int, dict]:
+    out = root / "conformance.json"
+    code = main(["conformance", DOC, "--root", str(root), "--json", str(out)])
+    return code, json.loads(out.read_text()) if code != 2 else {}
+
+
+def _not_matches(record: dict) -> set[tuple[str, str, str | None, str]]:
+    return {
+        (name, f["finding"], f["service"], f["subject"])
+        for name, surface in record["surfaces"].items()
+        for f in surface["findings"]
+        if f["finding"] != "match"
+    }
+
+
+def _not_checked(record: dict) -> set[tuple[str, str, str]]:
+    return {
+        (name, n["service"], n["reason"])
+        for name, surface in record["surfaces"].items()
+        for n in surface["not_checked"]
+    }
+
+
+def _matches(record: dict, surface: str) -> set[str]:
+    return {
+        f["subject"] for f in record["surfaces"][surface]["findings"] if f["finding"] == "match"
+    }
+
+
+def test_clean_target_conforms(make_target: Target) -> None:
+    code, record = _check(make_target())
+    assert code == 0
+    assert _not_matches(record) == set()
+    assert _not_checked(record) == {CONSOLE}
+    assert len(_matches(record, "operations")) == 4
+
+
+def test_seeded_defects_are_reported_exactly(make_target: Target) -> None:
+    """DB-D23 and T2-D20: five findings and four Not checked records, nothing else."""
+    root = make_target()
+    # A surplus edge: PricingEngine imports Clock, which its Calls doesn't name.
+    _edit(
+        root,
+        f"{SRC}/engines/pricing/engine.py",
+        "from sandbox.engines.pricing.contract",
+        "from sandbox.utilities.clock.contract import Clock  # noqa: F401\n"
+        "from sandbox.engines.pricing.contract",
+    )
+    # A shortfall edge: OrderingManager calls OrderAccess but no longer imports it.
+    manager = f"{SRC}/managers/ordering/manager.py"
+    _edit(root, manager, "from sandbox.access.orders.contract import OrderAccess\n", "")
+    _edit(root, manager, "orders: OrderAccess,", "orders: object,")
+    # An undeclared operation and an unbound Protocol in OrderingManager's contract module.
+    _edit(
+        root,
+        ORDERING,
+        "class Ordering(Protocol):\n",
+        "class Auditing(Protocol):\n"
+        "    def audit_an_order(self, command: PlaceOrderCommand) -> None: ...\n\n\n"
+        "class Ordering(Protocol):\n"
+        "    def cancel_an_order(self, command: PlaceOrderCommand) -> None: ...\n",
+    )
+    # A missing module: a declared service whose package doesn't exist.
+    _edit(
+        root,
+        DOC,
+        "| Console | Client |",
+        "| ShippingAccess | ResourceAccess | how shipments are stored | I12 | none |\n"
+        "| Console | Client |",
+    )
+    _edit(
+        root,
+        DOC,
+        "\n\n## Rules",
+        "\n| I12 | ShippingAccess: record shipments | | ResourceAccess | ShippingAccess "
+        "| I11 | 12 | scratch:x.md | r1 |\n\n## Rules",
+    )
+    (root / "service-layout.toml").write_text(
+        (root / "service-layout.toml").read_text()
+        + '\n[services.ShippingAccess]\nlayer = "ResourceAccess"\n'
+        'package = "sandbox.access.shipping"\ncontract = "sandbox.access.shipping.contract"\n'
+    )
+    # A service with its Contracts rows removed.
+    _edit(root, DOC, "| Clock | Clock | tell the time | | datetime | |\n", "")
+
+    code, record = _check(root)
+
+    assert code == 1
+    assert _not_matches(record) == {
+        ("call_edges", "surplus", "PricingEngine", "Clock"),
+        ("call_edges", "shortfall", "OrderingManager", "OrderAccess"),
+        ("operations", "surplus", "OrderingManager", "Ordering.cancel_an_order"),
+        ("modules", "shortfall", "ShippingAccess", "sandbox.access.shipping"),
+        ("operations", "surplus", "OrderingManager", "Auditing.audit_an_order"),
+    }
+    assert _not_checked(record) == {
+        CONSOLE,
+        ("operations", "Clock", NO_ROWS),
+        ("operations", "ShippingAccess", NO_ROWS),
+        ("call_edges", "ShippingAccess", "package sandbox.access.shipping not found"),
+    }
+
+
+def test_a_service_with_two_contracts(make_target: Target) -> None:
+    root = make_target()
+    _edit(
+        root,
+        f"{SRC}/engines/pricing/contract.py",
+        "class PricingEngine(Protocol):",
+        "class Quoting(Protocol):\n"
+        "    def quote_an_order(self, facts: PricingFacts) -> PricingPlan: ...\n\n\n"
+        "class PricingEngine(Protocol):",
+    )
+    _edit(
+        root,
+        DOC,
+        PRICE_ROW,
+        PRICE_ROW + PRICE_ROW.replace("PricingEngine | price", "Quoting | quote"),
+    )
+    _edit(
+        root,
+        "service-layout.toml",
+        'PricingEngine = "PricingEngine"',
+        'PricingEngine = "PricingEngine"\nQuoting = "Quoting"',
+    )
+
+    code, record = _check(root)
+
+    assert code == 0
+    assert {"PricingEngine: price an order", "Quoting: quote an order"} <= _matches(
+        record, "operations"
+    )
+
+
+def test_a_class_rename_changes_only_the_layout(make_target: Target) -> None:
+    root = make_target()
+    before = hashlib.sha256((root / DOC).read_bytes()).hexdigest()
+    _edit(root, ORDERING, "class Ordering(Protocol):", "class OrderPlacing(Protocol):")
+    console = f"{SRC}/clients/console/app.py"
+    _edit(
+        root,
+        console,
+        "import Ordering, PlaceOrderCommand",
+        "import OrderPlacing, PlaceOrderCommand",
+    )
+    _edit(root, console, "ordering: Ordering)", "ordering: OrderPlacing)")
+    _edit(
+        root,
+        "service-layout.toml",
+        'OrderingManager = "Ordering"',
+        'OrderingManager = "OrderPlacing"',
+    )
+
+    code, record = _check(root)
+
+    assert code == 0
+    assert hashlib.sha256((root / DOC).read_bytes()).hexdigest() == before
+    placed = next(
+        f for f in record["surfaces"]["operations"]["findings"]
+        if f["subject"] == "OrderingManager: place an order"
+    )  # fmt: skip
+    assert placed["detail"] == "OrderPlacing.place_an_order"
+
+
+def test_a_renamed_method_is_a_shortfall_and_a_surplus(make_target: Target) -> None:
+    root = make_target()
+    _edit(root, ORDERING, "def place_an_order(", "def submit_order(")
+
+    code, record = _check(root)
+
+    assert code == 1
+    assert _not_matches(record) == {
+        ("operations", "shortfall", "OrderingManager", "OrderingManager: place an order"),
+        ("operations", "surplus", "OrderingManager", "Ordering.submit_order"),
+    }
+
+
+def test_a_changed_type_is_a_shortfall_and_a_surplus(make_target: Target) -> None:
+    root = make_target()
+    _edit(root, ORDERING, "-> PlaceOrderResult: ...", "-> None: ...")
+
+    code, record = _check(root)
+
+    assert code == 1
+    assert _not_matches(record) == {
+        ("operations", "shortfall", "OrderingManager", "OrderingManager: place an order"),
+        ("operations", "surplus", "OrderingManager", "Ordering.place_an_order"),
+    }
+
+
+def test_blank_input_and_output_match_no_parameter_and_none(make_target: Target) -> None:
+    root = make_target()
+    _edit(
+        root,
+        f"{SRC}/utilities/clock/contract.py",
+        "class Clock(Protocol):\n",
+        "class Clock(Protocol):\n    def tick(self) -> None: ...\n\n",
+    )
+    _edit(
+        root,
+        DOC,
+        "| Clock | Clock | tell the time | | datetime | |\n",
+        "| Clock | Clock | tell the time | | datetime | |\n| Clock | Clock | tick | | | |\n",
+    )
+
+    code, record = _check(root)
+
+    assert code == 0
+    assert "Clock: tick" in _matches(record, "operations")
+
+
+def test_a_method_no_operation_name_maps_to_is_a_surplus(make_target: Target) -> None:
+    root = make_target()
+    _edit(
+        root,
+        ORDERING,
+        "class Ordering(Protocol):\n",
+        "class Ordering(Protocol):\n    def placeOrder(self) -> None: ...\n",
+    )
+
+    code, record = _check(root)
+
+    assert code == 1
+    surplus = next(
+        f for f in record["surfaces"]["operations"]["findings"] if f["finding"] == "surplus"
+    )
+    assert surplus["subject"] == "Ordering.placeOrder"
+    assert surplus["detail"] == "no conforming operation name maps to this method"
+
+
+def test_an_undeclared_service_package_is_a_surplus(make_target: Target) -> None:
+    root = make_target()
+    (root / SRC / "engines" / "tax").mkdir()
+    (root / SRC / "engines" / "tax" / "__init__.py").write_text("")
+
+    code, record = _check(root)
+
+    assert code == 1
+    assert _not_matches(record) == {("modules", "surplus", None, "sandbox.engines.tax")}
+
+
+def test_an_unbound_declared_contract_is_an_input_error(make_target: Target) -> None:
+    root = make_target()
+    _edit(root, "service-layout.toml", 'PricingEngine = "PricingEngine"\n', "")
+    assert _check(root)[0] == 2
+
+
+def test_a_bound_class_that_is_not_a_protocol_is_an_input_error(make_target: Target) -> None:
+    root = make_target()
+    _edit(root, ORDERING, "class Ordering(Protocol):", "class Ordering:")
+    assert _check(root)[0] == 2
+
+
+def test_a_revising_document_is_an_input_error(make_target: Target) -> None:
+    root = make_target()
+    _edit(root, DOC, "status: cleared", "status: revising")
+    assert _check(root)[0] == 2
+
+
+def test_markdown_is_rendered_from_the_record(make_target: Target, capsys) -> None:
+    root = make_target()
+    _edit(root, ORDERING, "def place_an_order(", "def submit_order(")
+    _check(root)
+    out = capsys.readouterr().out
+    assert "| shortfall | OrderingManager | `OrderingManager: place an order` |" in out
+    assert "- Console: a Client has no contract module" in out
+
+
+# T2c-3c: plumb #2 review fixes, with T2-D22's rulings on 8-11.
+
+PRICING = f"{SRC}/engines/pricing/contract.py"
+ORDERING_CLASS = (
+    "class Ordering(Protocol):\n"
+    "    def place_an_order(self, command: PlaceOrderCommand) -> PlaceOrderResult: ...\n"
+)
+TAX_LAYOUT = (
+    '\n[services.TaxEngine]\nlayer = "Engine"\npackage = "sandbox.engines.tax"\n'
+    'contract = "sandbox.engines.tax.contract"\n'
+)
+UNION_ROW = (
+    "| OrderingManager | OrderingManager | place an order | PlaceOrderCommand "
+    "| PlaceOrderResult \\| None | Command→Result |\n"
+)
+ORDER_ROW = (
+    "| OrderingManager | OrderingManager | place an order | PlaceOrderCommand "
+    "| PlaceOrderResult | Command→Result |\n"
+)
+
+
+def _package(root: Path, dotted: str) -> None:
+    parts = dotted.split(".")
+    for n in range(1, len(parts) + 1):
+        path = root / "src" / Path(*parts[:n])
+        path.mkdir(exist_ok=True)
+        (path / "__init__.py").touch()
+
+
+def _append(root: Path, rel: str, text: str) -> None:
+    (root / rel).write_text((root / rel).read_text() + text)
+
+
+def _re_export(root: Path, extra: str = "") -> None:
+    """Moves the ordering contract module's body to `_proto.py`; the contract module re-exports."""
+    (root / f"{SRC}/managers/ordering/_proto.py").write_text((root / ORDERING).read_text() + extra)
+    names = "Ordering, PlaceOrderCommand, PlaceOrderResult" + (", Auditing" if extra else "")
+    (root / ORDERING).write_text(f"from ._proto import {names}  # noqa: F401\n")
+
+
+def _finding(record: dict, surface: str, kind: str) -> dict:
+    return next(f for f in record["surfaces"][surface]["findings"] if f["finding"] == kind)
+
+
+def test_8_a_re_exported_protocol_matches(make_target: Target) -> None:
+    root = make_target()
+    _re_export(root)
+
+    code, record = _check(root)
+
+    assert code == 0
+    assert "OrderingManager: place an order" in _matches(record, "operations")
+
+
+def test_8_an_unbound_re_exported_protocol_is_a_surplus(make_target: Target) -> None:
+    root = make_target()
+    _re_export(root, "\n\nclass Auditing(Protocol):\n    def audit_an_order(self) -> None: ...\n")
+
+    code, record = _check(root)
+
+    assert code == 1
+    assert _not_matches(record) == {
+        ("operations", "surplus", "OrderingManager", "Auditing.audit_an_order"),
+    }
+
+
+def test_8_a_protocol_from_another_service_is_a_shortfall(make_target: Target) -> None:
+    root = make_target()
+    _edit(root, ORDERING, ORDERING_CLASS, "")
+    _edit(
+        root,
+        ORDERING,
+        "from typing import Protocol\n",
+        "from typing import Protocol\n\n"
+        "from sandbox.engines.pricing.contract import Ordering  # noqa: F401\n",
+    )
+    _append(root, PRICING, "\n\n" + ORDERING_CLASS)
+
+    code, record = _check(root)
+
+    assert code == 1
+    assert _not_matches(record) == {
+        ("operations", "shortfall", "OrderingManager", "OrderingManager: place an order"),
+        ("operations", "surplus", "PricingEngine", "Ordering.place_an_order"),
+    }
+    assert _finding(record, "operations", "shortfall")["detail"] == (
+        "Ordering resolves to sandbox.engines.pricing.contract.Ordering, "
+        "outside sandbox.managers.ordering"
+    )
+
+
+def test_9_a_grouping_package_is_scanned_not_reported(
+    make_target: Target, make_document: Callable[..., Path]
+) -> None:
+    root = make_target()
+    _package(root, "sandbox.engines.group.quoting")
+    _package(root, "sandbox.engines.group.helpers")
+    _append(
+        root,
+        "service-layout.toml",
+        '\n[services.Quoting]\nlayer = "Engine"\npackage = "sandbox.engines.group.quoting"\n'
+        'contract = "sandbox.engines.group.quoting.contract"\n',
+    )
+    make_document(root, "quoting", [("Quoting", "Engine", "none")], [("I1", "Quoting", "", "r1")])
+
+    code, record = _check(root)
+
+    assert code == 1
+    assert _not_matches(record) == {("modules", "surplus", None, "sandbox.engines.group.helpers")}
+
+
+def test_3_an_exemption_package_under_a_layer_is_not_a_surplus(make_target: Target) -> None:
+    root = make_target()
+    _package(root, "sandbox.engines.shared")
+    _append(
+        root,
+        "service-layout.toml",
+        '\n[exemptions.shared]\npackage = "sandbox.engines.shared"\nreason = "helpers"\n',
+    )
+
+    code, record = _check(root)
+
+    assert code == 0
+    assert _not_matches(record) == set()
+
+
+def test_10_a_service_declared_in_a_revising_document_is_not_a_surplus(
+    make_target: Target, make_document: Callable[..., Path]
+) -> None:
+    root = make_target()
+    _package(root, "sandbox.engines.tax")
+    _append(root, "service-layout.toml", TAX_LAYOUT)
+    make_document(
+        root, "tax", [("TaxEngine", "Engine", "none")], [("I1", "TaxEngine", "", "r1")],
+        status="revising",
+    )  # fmt: skip
+
+    code, record = _check(root)
+
+    assert code == 0
+    assert _not_matches(record) == set()
+    # plumb config keeps the revising document's service too: once generated, the check agrees.
+    assert main(["config", "--root", str(root)]) == 0
+    assert main(["config", "--check", "--root", str(root)]) == 0
+
+
+def test_10_both_checks_read_declared_from_one_function() -> None:
+    """T2-D22 (10): plumb config and plumb conformance get the declared set from one function."""
+    import inspect
+
+    from plumb.config import declaration_engine
+    from plumb.conformance import surfaces_engine
+
+    for module in (declaration_engine, surfaces_engine):
+        assert "declared_services(" in inspect.getsource(module), module.__name__
+
+
+def test_11_an_escaped_bar_in_a_contracts_cell_matches_as_written(make_target: Target) -> None:
+    root = make_target()
+    _edit(root, DOC, ORDER_ROW, UNION_ROW)
+    _edit(root, ORDERING, "-> PlaceOrderResult: ...", "-> PlaceOrderResult | None: ...")
+
+    code, record = _check(root)
+
+    assert code == 0
+    assert "OrderingManager: place an order" in _matches(record, "operations")
+    assert main(["config", "--check", "--root", str(root)]) == 0
+
+
+def test_11_an_equivalent_annotation_is_not_normalized(make_target: Target, capsys) -> None:
+    """T2-D22 (11): no new matching rule. Fix 1: a `|` in a cell renders and parses back."""
+    from plumb.inputs.design_document_access import _cells
+
+    root = make_target()
+    _edit(root, DOC, ORDER_ROW, UNION_ROW)
+    _edit(root, ORDERING, "from typing import Protocol", "from typing import Optional, Protocol")
+    _edit(root, ORDERING, "-> PlaceOrderResult: ...", "-> Optional[PlaceOrderResult]: ...")
+
+    code, record = _check(root)
+
+    assert code == 1
+    assert _not_matches(record) == {
+        ("operations", "shortfall", "OrderingManager", "OrderingManager: place an order"),
+        ("operations", "surplus", "OrderingManager", "Ordering.place_an_order"),
+    }
+    detail = _finding(record, "operations", "shortfall")["detail"]
+    assert detail == "(PlaceOrderCommand) -> PlaceOrderResult | None"
+    out = capsys.readouterr().out.splitlines()
+    row = next(line for line in out if line.startswith("| shortfall"))
+    assert _cells(row) == (
+        "shortfall",
+        "OrderingManager",
+        "`OrderingManager: place an order`",
+        detail,
+    )
+
+
+def test_2_json_into_a_missing_directory_is_an_input_error(make_target: Target) -> None:
+    root = make_target()
+    out = root / "no-such-dir" / "conformance.json"
+    assert main(["conformance", DOC, "--root", str(root), "--json", str(out)]) == 2
+
+
+def test_4_a_callee_with_no_layout_entry_has_its_own_detail(make_target: Target) -> None:
+    root = make_target()
+    _edit(root, DOC, "OrderAccess, Clock |", "OrderAccess, Clock, Ledger |")
+    _edit(
+        root,
+        DOC,
+        "| Console | Client |",
+        "| Ledger | ResourceAccess | a ledger | | |\n| Console | Client |",
+    )
+
+    code, record = _check(root)
+
+    assert code == 1
+    assert _not_matches(record) == {("call_edges", "shortfall", "OrderingManager", "Ledger")}
+    assert _finding(record, "call_edges", "shortfall")["detail"] == (
+        "no [services.Ledger] in service-layout.toml"
+    )
