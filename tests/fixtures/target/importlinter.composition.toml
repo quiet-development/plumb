@@ -16,11 +16,17 @@ layers = ["composition", "clients", "managers", "engines", "access", "utilities"
 exhaustive = true
 
 [[tool.importlinter.contracts]]
-id = "clients-call-managers-only"
-name = "Clients call Managers only"
+id = "clients-call-managers-and-utilities-only"
+name = "Clients call Managers and Utilities only"
 type = "forbidden"
 source_modules = ["sandbox.clients"]
 forbidden_modules = ["sandbox.engines", "sandbox.access"]
+
+[[tool.importlinter.contracts]]
+id = "no-client-client"
+name = "No Client -> Client"
+type = "independence"
+modules = ["sandbox.clients.*"]
 
 [[tool.importlinter.contracts]]
 id = "no-manager-manager"

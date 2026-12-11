@@ -1,4 +1,4 @@
-"""Console (Client): calls Managers only."""
+"""Console (Client): calls Managers and Utilities only."""
 
 from sandbox.managers.ordering.contract import Ordering, PlaceOrderCommand
 

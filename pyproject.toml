@@ -1,6 +1,6 @@
 [project]
 name = "plumb"
-version = "0.1.0"
+version = "0.3.0"
 description = "Generates and checks import-linter configs from wayfinder design documents (Löwy's closed layers)."
 readme = "README.md"
 requires-python = ">=3.12"

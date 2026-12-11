@@ -1,12 +1,13 @@
 """Builds the two import-linter configs as text.
 
-- Composition rules (DB-D19, DB-D20): no calls up, Clients call Managers only, no Manager ->
+- Composition rules (DB-D19, DB-D20): no calls up, Clients call Managers and Utilities only
+  (no Client -> Engine or ResourceAccess; no Client -> Client, T2-D23), no Manager ->
   Manager except a declared queued call, no Engine -> Engine, no ResourceAccess ->
   ResourceAccess. They cover every service, the rules-only tier included.
-- The allow-list (DB-D22), per service with a declaration: B's contract module is importable
-  only by the services whose `Calls` lists B, by B's own package, the composition root and
-  the exemptions; the rest of B's package by B, the composition root and the exemptions only.
-  A service with no declaration in a cleared document gets no allow-list rules (the
+- Edge rules (DB-D22), per service with a declaration, each an allow-list: B's contract module
+  is importable only by the services whose `Calls` lists B, by B's own package, the composition
+  root and the exemptions; the rest of B's package by B, the composition root and the
+  exemptions only. A service with no declaration in a cleared document gets no edge rules (the
   rules-only tier). A service declared in a `revising` document keeps its committed rules.
 """
 
@@ -18,7 +19,8 @@ from plumb.inputs.contracts import DESIGN_DIR, LAYOUT_FILE, LayoutService, Plumb
 LAYER_ORDER = ("Client", "Manager", "Engine", "ResourceAccess", "Utility")
 GUIDANCE = (
     "An edge must be declared in the Calls column of a cleared docs/design/ document, then the "
-    "config regenerated with `plumb config`. Only the composition root imports implementations."
+    "config regenerated with `plumb config`. Only the composition root imports implementation "
+    "modules."
 )
 
 
@@ -41,7 +43,6 @@ class RulesEngine:
             if package.rpartition(".")[0] != root:
                 raise PlumbError(f"{LAYOUT_FILE}: {package} must sit directly under {root}")
         names = [p.rpartition(".")[2] for p in containers]
-        managers = layout.layer_packages["Manager"]
         out = [
             _header("Composition rules (DB-D19, DB-D20).", COMPOSITION_FILE),
             _settings(root),
@@ -54,8 +55,8 @@ class RulesEngine:
                 exhaustive=True,
             ),
             _rule(
-                "clients-call-managers-only",
-                "Clients call Managers only",
+                "clients-call-managers-and-utilities-only",
+                "Clients call Managers and Utilities only",
                 "forbidden",
                 source_modules=[layout.layer_packages["Client"]],
                 forbidden_modules=[
@@ -63,26 +64,32 @@ class RulesEngine:
                     layout.layer_packages["ResourceAccess"],
                 ],
             ),
-            _independence(
+            # With the forbidden rule above, Clients call only Managers and Utilities: the
+            # exhaustive layers rule allows imports within a layer (T2-D23).
+            *_layer_independence(layout, "Client", "no-client-client", "No Client -> Client"),
+            *_layer_independence(
+                layout,
+                "Manager",
                 "no-manager-manager",
                 "No Manager -> Manager (unqueued)",
-                managers,
                 _queued_manager_calls(layout, decl),
             ),
-            _independence(
-                "no-engine-engine", "No Engine -> Engine", layout.layer_packages["Engine"]
-            ),
-            _independence(
+            *_layer_independence(layout, "Engine", "no-engine-engine", "No Engine -> Engine"),
+            *_layer_independence(
+                layout,
+                "ResourceAccess",
                 "no-access-access",
                 "No ResourceAccess -> ResourceAccess",
-                layout.layer_packages["ResourceAccess"],
             ),
         ]
         return "\n".join(out)
 
     def edges(self, layout: ServiceLayout, decl: Declarations, committed: list[dict]) -> str:
-        exempt = [layout.composition_root.package] + [e.package for e in layout.exemptions]
-        out = [_header("Declared-edge allow-list (DB-D22).", EDGES_FILE), _exemption_notes(layout)]
+        # The composition root by definition (it wires every service), then each exemption.
+        allowed_beyond_callers = [layout.composition_root.package] + [
+            e.package for e in layout.exemptions
+        ]
+        out = [_header("Edge rules (DB-D22).", EDGES_FILE), _importer_notes(layout)]
         out.append(_settings(layout.root_package))
         rules_only = []
         for service in layout.services:
@@ -98,7 +105,7 @@ class RulesEngine:
                     rules_only.append(service.name)
             elif service.name in decl.declared:
                 out.append(f"# {service.name}\n")
-                out.extend(_service_rules(layout, decl, service, exempt))
+                out.extend(_service_rules(layout, decl, service, allowed_beyond_callers))
             else:
                 rules_only.append(service.name)
         if rules_only:
@@ -118,7 +125,7 @@ class RulesEngine:
 
 
 def _service_rules(
-    layout: ServiceLayout, decl: Declarations, b: LayoutService, exempt: list[str]
+    layout: ServiceLayout, decl: Declarations, b: LayoutService, allowed_beyond_callers: list[str]
 ) -> list[str]:
     rules = []
     if b.contract:
@@ -134,7 +141,7 @@ def _service_rules(
                 f"{b.name} contract: declared callers only",
                 "protected",
                 protected_modules=[b.contract],
-                allowed_importers=callers + [b.package] + exempt,
+                allowed_importers=callers + [b.package] + allowed_beyond_callers,
                 broken_contract_guidance=GUIDANCE,
             )
         )
@@ -150,7 +157,7 @@ def _service_rules(
             f"{b.name} implementation: composition root only",
             "protected",
             protected_modules=[b.package],
-            allowed_importers=[b.package] + exempt,
+            allowed_importers=[b.package] + allowed_beyond_callers,
             **extra,
             broken_contract_guidance=GUIDANCE,
         )
@@ -172,6 +179,49 @@ def _queued_manager_calls(layout: ServiceLayout, decl: Declarations) -> list[str
     return ignores
 
 
+def _layer_independence(
+    layout: ServiceLayout, layer: str, rid: str, name: str, ignores: list[str] | None = None
+) -> list[str]:
+    """One independence rule over the layer package's children, and one over each grouping
+    package's children (T2-D22 (9)): import-linter treats each listed module as one unit and
+    refuses overlapping modules, so services inside a grouping package need their own rule."""
+    top = layout.layer_packages[layer]
+    rules = [_independence(rid, name, top, _with_exemptions(layout, top, ignores))]
+    for group in _grouping_packages(layout, layer):
+        suffix = group.removeprefix(top + ".")
+        group_ignores = _with_exemptions(layout, group, ignores)
+        rules.append(_independence(f"{rid}-{suffix}", f"{name} (in {group})", group, group_ignores))
+    return rules
+
+
+def _with_exemptions(layout: ServiceLayout, container: str, ignores: list[str] | None) -> list[str]:
+    """An exemption under the container is allowed against the rules: imports to and from it
+    are not independence findings."""
+    out = list(ignores or [])
+    for e in layout.exemptions:
+        if e.package.startswith(container + "."):
+            for side in (e.package, f"{e.package}.**"):
+                out += [f"{side} -> {container}.**", f"{container}.** -> {side}"]
+    return out
+
+
+def _grouping_packages(layout: ServiceLayout, layer: str) -> list[str]:
+    """Proper ancestors of the layer's service packages, below the layer package, that are not
+    service packages themselves. Read from the layout only: the generator reads no code."""
+    top = layout.layer_packages[layer]
+    services = {s.package for s in layout.services}
+    groups = set()
+    for s in layout.services:
+        if s.layer != layer or not s.package.startswith(top + "."):
+            continue
+        parts = s.package.split(".")
+        for n in range(len(top.split(".")) + 1, len(parts)):
+            ancestor = ".".join(parts[:n])
+            if ancestor not in services:
+                groups.add(ancestor)
+    return sorted(groups)
+
+
 def _independence(rid: str, name: str, container: str, ignores: list[str] | None = None) -> str:
     extra = {}
     if ignores:
@@ -179,10 +229,15 @@ def _independence(rid: str, name: str, container: str, ignores: list[str] | None
     return _rule(rid, name, "independence", modules=[f"{container}.*"], **extra)
 
 
-def _exemption_notes(layout: ServiceLayout) -> str:
-    lines = ["# Exemptions, each with its reason (DB-D22):"]
-    for e in (layout.composition_root, *layout.exemptions):
-        lines.append(f"# - {e.package}: {' '.join(e.reason.split())}")
+def _importer_notes(layout: ServiceLayout) -> str:
+    # The composition root is not an exemption: every edge rule allows it by definition.
+    root = layout.composition_root
+    lines = [f"# Composition root, {root.package}: {' '.join(root.reason.split())}"]
+    if layout.exemptions:
+        lines.append("# Exemptions, each with its reason (DB-D22):")
+        lines += [f"# - {e.package}: {' '.join(e.reason.split())}" for e in layout.exemptions]
+    else:
+        lines.append("# Exemptions (DB-D22): none.")
     return "\n".join(lines) + "\n"
 
 

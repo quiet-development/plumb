@@ -61,6 +61,30 @@ def test_check_reports_a_hand_edit(make_target: Target) -> None:
     assert _check(root) == 1
 
 
+def _header(edges: str) -> list[str]:
+    return [line for line in edges.split("[tool.importlinter]")[0].splitlines() if line]
+
+
+def test_header_does_not_list_the_composition_root_as_an_exemption(make_target: Target) -> None:
+    # The composition root is the subject of each implementation rule, not an exemption.
+    root = make_target()
+    _generate(root)
+    header = _header(_edges(root))
+    assert header[-2].startswith("# Composition root, sandbox.composition: ")
+    assert header[-1] == "# Exemptions (DB-D22): none."
+    layout = root / "service-layout.toml"
+    layout.write_text(
+        layout.read_text() + '\n[exemptions.reports]\npackage = "sandbox.reports"\nreason = "R."\n'
+    )
+    _generate(root)
+    header = _header(_edges(root))
+    assert header[-3].startswith("# Composition root, sandbox.composition: ")
+    assert header[-2:] == [
+        "# Exemptions, each with its reason (DB-D22):",
+        "# - sandbox.reports: R.",
+    ]
+
+
 def test_check_reports_a_new_declared_call(
     make_target: Target, make_document: Document, capsys: pytest.CaptureFixture[str]
 ) -> None:

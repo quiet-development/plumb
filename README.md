@@ -8,8 +8,8 @@ layers (Client, Manager, Engine, ResourceAccess, Utility). Its design documents 
 |---|---|---|---|
 | `plumb config` | — | by hand, after a design document or the service layout changes | writes `importlinter.composition.toml` and `importlinter.edges.toml` |
 | `plumb config --check` | the config check | every PR | a stale config (exit 1, with a diff) |
-| `lint-imports --config importlinter.composition.toml` | the import-direction check | every PR | forbidden imports: composition rules |
-| `lint-imports --config importlinter.edges.toml` | the import-direction check, allow-list | every PR (advisory until calibrated) | imports of undeclared edges |
+| `lint-imports --config importlinter.composition.toml` | the import-direction check: composition rules | every PR | imports the composition rules forbid |
+| `lint-imports --config importlinter.edges.toml` | the import-direction check: edge rules | every PR (advisory until calibrated) | imports the edge rules forbid |
 | `plumb conformance <document>` | the conformance check | once per delivered map | a match, surplus or shortfall per finding, on three surfaces (exit 1 if any finding is not a match) |
 
 Exit codes for `plumb`: 0 ok; 1 a stale config, or a conformance finding that is not a match;
@@ -26,17 +26,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: quiet-development/plumb@v0.1.0
+      - uses: quiet-development/plumb@v0.3.0
         with:
-          check: config            # or import-direction, import-edges
+          check: config            # or composition-rules, edge-rules
 ```
 
 Inputs: `check` (required), `root` (default `.`), `python-path` (default `src`, the
 PYTHONPATH for `lint-imports`). Run each check as its own job, so each is its own status check.
+From `v0.3.0`, `composition-rules` replaces `check: import-direction` and `edge-rules` replaces
+`check: import-edges`; the old names fail (exit 2). The check is the import-direction check, and
+the input names its rules (T2-D19). `v0.3.0` also changes the generated text (a rule's id and
+name, the header, the failure guidance), so run `plumb config` and commit the configs with the
+tag bump, or the config check fails. A service in a `revising` document keeps its committed
+rules, old guidance text included, until the document is cleared again.
 
 Azure Pipelines: `ci/azure/plumb.yml`, a step template (untested; no Azure target yet).
 
-Anywhere else: `uvx --from git+https://github.com/quiet-development/plumb@v0.1.0 plumb config --check`.
+Anywhere else: `uvx --from git+https://github.com/quiet-development/plumb@v0.3.0 plumb config --check`.
 
 ## The service layout
 
@@ -46,14 +52,14 @@ composition root and records each exemption with its reason. It is target-owned.
 ```toml
 root_package = "sandbox"
 
-[layers]                      # each layer's container, directly under root_package
+[layers]                      # each layer's package, directly under root_package
 Client = "sandbox.clients"
 Manager = "sandbox.managers"
 Engine = "sandbox.engines"
 ResourceAccess = "sandbox.access"
 Utility = "sandbox.utilities"
 
-[composition_root]            # the one standing exemption: it imports every implementation
+[composition_root]            # the one package that imports implementation modules
 package = "sandbox.composition"
 reason = "..."
 
@@ -75,19 +81,28 @@ reason = "..."
 Composition rules (DB-D19, DB-D20), for every service:
 - no calls up (composition root, Client, Manager, Engine, ResourceAccess, Utility), exhaustive,
   so a package directly under the root that isn't a layer fails;
-- Clients call Managers only;
+- Clients call Managers and Utilities only: no Client → Engine or ResourceAccess, and no
+  Client → Client (T2-D23). Every package or module directly under the Client layer is one
+  unit, so code two Clients share belongs in a Utility;
 - no Manager → Manager, except a declared queued call (`<name> (queued)`), which may import
   only the callee's contract module;
 - no Engine → Engine, no ResourceAccess → ResourceAccess.
 
-The allow-list (DB-D22), for each service B with a declaration:
+Each "no X → X" rule has a twin for each grouping package in that layer (a proper ancestor of a
+service package, read from the layout), named "(in <package>)": import-linter treats a listed
+module as one unit, so services inside a grouping package need their own rule.
+
+Edge rules (DB-D22), for each service B with a declaration:
 - `B contract: declared callers only`: B's contract module is importable only by services whose
   `Calls` lists B, by B's own package, the composition root and the exemptions;
 - `B implementation: composition root only`: the rest of B's package is importable only by B,
-  the composition root and the exemptions. It protects the whole package and ignores imports
-  of the contract module, so a new implementation module needs no regeneration.
+  the composition root and the exemptions. It covers the service's whole package except its
+  contract module, so a new implementation module needs no regeneration.
 
-An allow-list fails closed: a package the layout doesn't list is never an allowed importer.
+Each edge rule is an allow-list, so it fails closed: a package the layout doesn't list is never
+an allowed importer. The composition root is not an exemption: it wires every service, so every
+edge rule allows it by definition. An exemption is allowed against the rules, for the reason the
+layout records.
 
 ## The conformance check
 
@@ -98,11 +113,11 @@ the record and the Markdown is rendered from it. Per surface, the record has `fi
 
 | Surface | Match | Surplus | Shortfall |
 |---|---|---|---|
-| Modules | a declaring row whose package exists | a service package that no cleared or revising document declares; any other package under a layer container that is not an exemption or a grouping package | a declaring row with no package, or no layout entry |
+| Modules | a declaring row whose package exists | a service package that no cleared or revising document declares; any other package under a layer package that is not an exemption or a grouping package | a declaring row with no package, or no layout entry |
 | Call edges | B is in A's `Calls` and A's code imports B | A's code imports B; B is not in A's `Calls` | B is in A's `Calls`; A's code doesn't import B, or B has no layout entry |
 | Operations | a Contracts row whose method has the declared name, Input and Output | a public method on a bound Protocol that no row declares; any public method of an unbound Protocol in the contract module | a Contracts row with no method of that name, or one whose types differ |
 
-- **Modules** are scanned from each layer container down (T2-D22 (9)). Each package under it is
+- **Modules** are scanned from each layer package down (T2-D22 (9)). Each package under it is
   a layout service package (stop: a surplus if no cleared or revising document declares it), an
   exemption package from `[exemptions]` (stop), a grouping package, which is a proper ancestor
   of a service package (look inside it; never a finding), or anything else (a surplus). What is
@@ -155,7 +170,7 @@ the record and the Markdown is rendered from it. Per surface, the record has `fi
 - **Tiers.** A service in the layout but in no cleared document gets the composition rules
   only. It is edge-enforced from the first cleared document that declares it.
 - **Revising documents.** A service with a declaring row in a `revising` document keeps its
-  committed allow-list rules, so the config check passes for it until the document is
+  committed edge rules, so the config check passes for it until the document is
   cleared again. Declarations of its callees come from cleared documents only.
 - **Layers.** The design document is authoritative for the layer of any service it names; the
   layout's layer applies to rules-only services. plumb fails if the two disagree (T2-D3).

@@ -3,8 +3,9 @@ description: Run one of plumb's per-PR checks on a target repo laid out in Löwy
 inputs:
   check:
     description: >-
-      `config` runs the config check (`plumb config --check`); `import-direction` runs
-      lint-imports on the composition rules; `import-edges` runs it on the allow-list.
+      `config` runs the config check (`plumb config --check`). `composition-rules` and
+      `edge-rules` run the import-direction check (lint-imports) on the composition rules or
+      on the edge rules.
     required: true
   root:
     description: The target repo root, relative to the workspace.
@@ -26,8 +27,8 @@ runs:
         COLUMNS: "200"
       run: |
         case "$CHECK" in
-          config)           uvx --from "$GITHUB_ACTION_PATH" plumb config --check ;;
-          import-direction) uvx --from "$GITHUB_ACTION_PATH" lint-imports --config importlinter.composition.toml --no-cache ;;
-          import-edges)     uvx --from "$GITHUB_ACTION_PATH" lint-imports --config importlinter.edges.toml --no-cache ;;
-          *) echo "plumb action: unknown check '$CHECK' (config, import-direction, import-edges)"; exit 2 ;;
+          config)            uvx --from "$GITHUB_ACTION_PATH" plumb config --check ;;
+          composition-rules) uvx --from "$GITHUB_ACTION_PATH" lint-imports --config importlinter.composition.toml --no-cache ;;
+          edge-rules)        uvx --from "$GITHUB_ACTION_PATH" lint-imports --config importlinter.edges.toml --no-cache ;;
+          *) echo "plumb action: unknown check '$CHECK' (config, composition-rules, edge-rules)"; exit 2 ;;
         esac

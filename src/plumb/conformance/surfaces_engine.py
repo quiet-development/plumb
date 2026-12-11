@@ -99,20 +99,23 @@ def _modules(
 def _undeclared_packages(
     layout: ServiceLayout, code: CodeGraph, declared: frozenset[str]
 ) -> list[Finding]:
-    """The surplus scan (T2-D22 (9)). Under each layer container, every module is one of: a
+    """The surplus scan (T2-D22 (9)). Under each layer package, every module is one of: a
     layout service package (stop; a surplus if no document declares it), an exemption package
     (stop), a grouping package, a proper ancestor of a service package (recurse into it), or
     anything else (a surplus).
     """
     owners = {s.package: s.name for s in layout.services}
-    exempt = {e.package for e in (layout.composition_root, *layout.exemptions)}
+    # The composition root is not an exemption, but the scan must not report it either. Only
+    # `plumb config` checks that it sits directly under the root package; the layout reader
+    # doesn't, so the scan can meet it under a layer package.
+    not_scanned = {e.package for e in (layout.composition_root, *layout.exemptions)}
     findings = []
     stack = sorted(set(layout.layer_packages.values()), reverse=True)
     while stack:
         parent = stack.pop()
         children = sorted(m for m in code.modules if m.rpartition(".")[0] == parent)
         for module in reversed(children):
-            if module in exempt:
+            if module in not_scanned:
                 continue
             if module in owners:
                 if owners[module] not in declared:
