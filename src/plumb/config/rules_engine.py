@@ -1,8 +1,9 @@
 """Builds the two import-linter configs as text.
 
-- Composition rules (DB-D19, DB-D20): no calls up, Clients call Managers and Utilities only,
-  no Manager -> Manager except a declared queued call, no Engine -> Engine, no ResourceAccess
-  -> ResourceAccess. They cover every service, the rules-only tier included.
+- Composition rules (DB-D19, DB-D20): no calls up, Clients call Managers and Utilities only
+  (no Client -> Engine or ResourceAccess; no Client -> Client, T2-D23), no Manager ->
+  Manager except a declared queued call, no Engine -> Engine, no ResourceAccess ->
+  ResourceAccess. They cover every service, the rules-only tier included.
 - Edge rules (DB-D22), per service with a declaration, each an allow-list: B's contract module
   is importable only by the services whose `Calls` lists B, by B's own package, the composition
   root and the exemptions; the rest of B's package by B, the composition root and the
@@ -42,7 +43,6 @@ class RulesEngine:
             if package.rpartition(".")[0] != root:
                 raise PlumbError(f"{LAYOUT_FILE}: {package} must sit directly under {root}")
         names = [p.rpartition(".")[2] for p in containers]
-        managers = layout.layer_packages["Manager"]
         out = [
             _header("Composition rules (DB-D19, DB-D20).", COMPOSITION_FILE),
             _settings(root),
@@ -64,19 +64,22 @@ class RulesEngine:
                     layout.layer_packages["ResourceAccess"],
                 ],
             ),
-            _independence(
+            # With the forbidden rule above, Clients call only Managers and Utilities: the
+            # exhaustive layers rule allows imports within a layer (T2-D23).
+            *_layer_independence(layout, "Client", "no-client-client", "No Client -> Client"),
+            *_layer_independence(
+                layout,
+                "Manager",
                 "no-manager-manager",
                 "No Manager -> Manager (unqueued)",
-                managers,
                 _queued_manager_calls(layout, decl),
             ),
-            _independence(
-                "no-engine-engine", "No Engine -> Engine", layout.layer_packages["Engine"]
-            ),
-            _independence(
+            *_layer_independence(layout, "Engine", "no-engine-engine", "No Engine -> Engine"),
+            *_layer_independence(
+                layout,
+                "ResourceAccess",
                 "no-access-access",
                 "No ResourceAccess -> ResourceAccess",
-                layout.layer_packages["ResourceAccess"],
             ),
         ]
         return "\n".join(out)
@@ -174,6 +177,49 @@ def _queued_manager_calls(layout: ServiceLayout, decl: Declarations) -> list[str
                 ignores.append(f"{caller.package} -> {callee.contract}")
                 ignores.append(f"{caller.package}.** -> {callee.contract}")
     return ignores
+
+
+def _layer_independence(
+    layout: ServiceLayout, layer: str, rid: str, name: str, ignores: list[str] | None = None
+) -> list[str]:
+    """One independence rule over the layer package's children, and one over each grouping
+    package's children (T2-D22 (9)): import-linter treats each listed module as one unit and
+    refuses overlapping modules, so services inside a grouping package need their own rule."""
+    top = layout.layer_packages[layer]
+    rules = [_independence(rid, name, top, _with_exemptions(layout, top, ignores))]
+    for group in _grouping_packages(layout, layer):
+        suffix = group.removeprefix(top + ".")
+        group_ignores = _with_exemptions(layout, group, ignores)
+        rules.append(_independence(f"{rid}-{suffix}", f"{name} (in {group})", group, group_ignores))
+    return rules
+
+
+def _with_exemptions(layout: ServiceLayout, container: str, ignores: list[str] | None) -> list[str]:
+    """An exemption under the container is allowed against the rules: imports to and from it
+    are not independence findings."""
+    out = list(ignores or [])
+    for e in layout.exemptions:
+        if e.package.startswith(container + "."):
+            for side in (e.package, f"{e.package}.**"):
+                out += [f"{side} -> {container}.**", f"{container}.** -> {side}"]
+    return out
+
+
+def _grouping_packages(layout: ServiceLayout, layer: str) -> list[str]:
+    """Proper ancestors of the layer's service packages, below the layer package, that are not
+    service packages themselves. Read from the layout only: the generator reads no code."""
+    top = layout.layer_packages[layer]
+    services = {s.package for s in layout.services}
+    groups = set()
+    for s in layout.services:
+        if s.layer != layer or not s.package.startswith(top + "."):
+            continue
+        parts = s.package.split(".")
+        for n in range(len(top.split(".")) + 1, len(parts)):
+            ancestor = ".".join(parts[:n])
+            if ancestor not in services:
+                groups.add(ancestor)
+    return sorted(groups)
 
 
 def _independence(rid: str, name: str, container: str, ignores: list[str] | None = None) -> str:

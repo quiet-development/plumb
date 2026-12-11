@@ -1,6 +1,7 @@
 """The generated configs keep a clean tree and break on every bad-import fixture.
 
-The fixtures are the sandbox's (T2c-1, DB-D23): seven edge kinds and two unlisted importers.
+The fixtures are the sandbox's seven edge kinds and two unlisted importers (T2c-1, DB-D23),
+plus `client-calls-client` (T2-D23).
 """
 
 import subprocess
@@ -11,6 +12,8 @@ from pathlib import Path
 import pytest
 
 from plumb.cli import main
+from plumb.config.rules_engine import _layer_independence
+from plumb.inputs.service_layout_access import ServiceLayoutAccess
 
 # make_target, lint are provided by tests/conftest.py
 
@@ -38,6 +41,15 @@ FIXTURES = [
         "client-calls-non-manager",
         {"sandbox/clients/console/app.py": "import sandbox.engines.pricing.contract\n"},
         [(COMPOSITION, "Clients call Managers and Utilities only")],
+    ),
+    Fixture(
+        # The layers rule allows imports within a layer; this one doesn't (T2-D23).
+        "client-calls-client",
+        {
+            "sandbox/clients/kiosk/__init__.py": NEW_PACKAGE,
+            "sandbox/clients/kiosk/app.py": "import sandbox.clients.console.app\n",
+        },
+        [(COMPOSITION, "No Client -> Client")],
     ),
     Fixture(
         "manager-calls-manager",
@@ -131,3 +143,69 @@ def test_new_implementation_module_needs_no_regeneration(
     extra.write_text("import sandbox.utilities.clock.contract\n")
     assert main(["config", "--check", "--root", str(root)]) == 0
     assert lint(root, EDGES).returncode != 0  # PricingEngine declares no call to Clock
+
+
+def test_grouped_clients_are_independent(make_target: Callable[..., Path], lint: Lint) -> None:
+    # Two layout Clients under a grouping package (T2-D22 (9)): `sandbox.clients.*` treats
+    # `web` as one unit, so the grouping package gets its own rule (T2-D23).
+    root = make_target()
+    layout = root / "service-layout.toml"
+    layout.write_text(
+        layout.read_text()
+        + '\n[services.Admin]\nlayer = "Client"\npackage = "sandbox.clients.web.admin"\n'
+        + '\n[services.Public]\nlayer = "Client"\npackage = "sandbox.clients.web.public"\n'
+    )
+    for package in ("web", "web/admin", "web/public"):
+        (root / "src/sandbox/clients" / package).mkdir(exist_ok=True)
+        (root / "src/sandbox/clients" / package / "__init__.py").write_text("")
+    (root / "src/sandbox/clients/web/public/page.py").write_text("X = 1\n")
+    assert main(["config", "--root", str(root)]) == 0
+    clean = lint(root, COMPOSITION)
+    assert clean.returncode == 0, clean.stdout + clean.stderr
+    (root / "src/sandbox/clients/web/admin/view.py").write_text(
+        "import sandbox.clients.web.public.page\n"
+    )
+    result = lint(root, COMPOSITION)
+    broken = [line for line in result.stdout.splitlines() if " BROKEN" in line]
+    assert [line.split(" BROKEN")[0] for line in broken] == [
+        "No Client -> Client (in sandbox.clients.web)"
+    ], result.stdout
+
+
+def _add(root: Path, toml: str) -> None:
+    layout = root / "service-layout.toml"
+    layout.write_text(layout.read_text() + toml)
+
+
+def test_an_exemption_under_a_layer_is_not_a_client_client_finding(
+    make_target: Callable[..., Path], lint: Lint
+) -> None:
+    root = make_target()
+    _add(root, '\n[exemptions.harness]\npackage = "sandbox.clients.harness"\nreason = "R."\n')
+    (root / "src/sandbox/clients/harness").mkdir()
+    (root / "src/sandbox/clients/harness/__init__.py").write_text("")
+    (root / "src/sandbox/clients/harness/run.py").write_text("import sandbox.clients.console\n")
+    assert main(["config", "--root", str(root)]) == 0
+    result = lint(root, COMPOSITION)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_grouping_twins_nest_and_keep_the_ignores(make_target: Callable[..., Path]) -> None:
+    # Two-level grouping (fin, fin.tax); each twin carries the queued-call ignores.
+    root = make_target()
+    _add(
+        root,
+        '\n[services.Tax]\nlayer = "Manager"\npackage = "sandbox.managers.fin.tax.vat"\n'
+        'contract = "sandbox.managers.fin.tax.vat.contract"\n'
+        '\n[services.Ledger]\nlayer = "Manager"\npackage = "sandbox.managers.fin.ledger"\n'
+        'contract = "sandbox.managers.fin.ledger.contract"\n',
+    )
+    layout = ServiceLayoutAccess(root).read()
+    queued = ["sandbox.managers.fin.ledger -> sandbox.managers.fin.tax.vat.contract"]
+    rules = _layer_independence(layout, "Manager", "no-manager-manager", "M", queued)
+    assert [r.split("\n")[1] for r in rules] == [
+        'id = "no-manager-manager"',
+        'id = "no-manager-manager-fin"',
+        'id = "no-manager-manager-fin.tax"',
+    ]
+    assert all(f'ignore_imports = ["{queued[0]}"]' in r for r in rules)

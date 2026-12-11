@@ -81,10 +81,16 @@ reason = "..."
 Composition rules (DB-D19, DB-D20), for every service:
 - no calls up (composition root, Client, Manager, Engine, ResourceAccess, Utility), exhaustive,
   so a package directly under the root that isn't a layer fails;
-- Clients call Managers and Utilities only;
+- Clients call Managers and Utilities only: no Client → Engine or ResourceAccess, and no
+  Client → Client (T2-D23). Every package or module directly under the Client layer is one
+  unit, so code two Clients share belongs in a Utility;
 - no Manager → Manager, except a declared queued call (`<name> (queued)`), which may import
   only the callee's contract module;
 - no Engine → Engine, no ResourceAccess → ResourceAccess.
+
+Each "no X → X" rule has a twin for each grouping package in that layer (a proper ancestor of a
+service package, read from the layout), named "(in <package>)": import-linter treats a listed
+module as one unit, so services inside a grouping package need their own rule.
 
 Edge rules (DB-D22), for each service B with a declaration:
 - `B contract: declared callers only`: B's contract module is importable only by services whose
