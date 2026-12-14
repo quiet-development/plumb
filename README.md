@@ -46,7 +46,7 @@ Anywhere else: `uvx --from git+https://github.com/quiet-development/plumb@v0.3.0
 
 ## The service layout
 
-`service-layout.toml` at the target repo root places each service at its repo path, names the
+`service-layout.toml` at the target repo root places each service at its package, names the
 composition root and records each exemption with its reason. It is target-owned.
 
 ```toml
@@ -101,8 +101,9 @@ Edge rules (DB-D22), for each service B with a declaration:
 
 Each edge rule is an allow-list, so it fails closed: a package the layout doesn't list is never
 an allowed importer. The composition root is not an exemption: it wires every service, so every
-edge rule allows it by definition. An exemption is allowed against the rules, for the reason the
-layout records.
+edge rule allows it by definition. An exemption is a package allowed against the edge rules and
+against the "no X → X" rules of its layer, for the reason the layout records. "No calls up" and
+"no Client → Engine or ResourceAccess" apply no exemption.
 
 ## The conformance check
 
