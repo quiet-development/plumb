@@ -40,15 +40,17 @@ def _layout(data: dict) -> ServiceLayout:
     )
     if not services:
         raise PlumbError(f"{LAYOUT_FILE}: no [services]")
+    exemptions = tuple(
+        _reasoned(f"exemptions.{name}", body, root)
+        for name, body in data.get("exemptions", {}).items()
+    )
+    _reject_nested_services(services, exemptions)
     return ServiceLayout(
         root_package=root,
         layer_packages=layer_packages,
         composition_root=_reasoned("composition_root", data.get("composition_root"), root),
         services=services,
-        exemptions=tuple(
-            _reasoned(f"exemptions.{name}", body, root)
-            for name, body in data.get("exemptions", {}).items()
-        ),
+        exemptions=exemptions,
     )
 
 
@@ -72,6 +74,24 @@ def _service(name: str, body: dict, root: str, layer_packages: dict[str, str]) -
         contract=contract,
         bindings=_bindings(body.get("contracts", {}), contract, f"[services.{name}.contracts]"),
     )
+
+
+def _reject_nested_services(
+    services: tuple[LayoutService, ...], exemptions: tuple[ReasonedPackage, ...]
+) -> None:
+    """A package under a layer is a service, an exemption or a grouping package, never two of
+    them (T2-D22 (9)). Both checks stop at a service or an exemption package, so neither would
+    see a service inside one (T2-D29)."""
+    outers = [(f"services.{s.name}", s.package) for s in services]
+    outers += [(e.name, e.package) for e in exemptions]
+    for inner in services:
+        for where, package in outers:
+            if inner.package.startswith(package + "."):
+                raise PlumbError(
+                    f"{LAYOUT_FILE} [services.{inner.name}]: {inner.package} is inside {package}, "
+                    f"the package of [{where}]. Make them peers, or make {package} a grouping "
+                    "package (it has no entry of its own in the layout)"
+                )
 
 
 def _bindings(table: object, contract: str | None, where: str) -> dict[str, str]:

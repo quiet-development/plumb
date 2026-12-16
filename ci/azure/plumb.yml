@@ -3,7 +3,7 @@
 # (`resources.repositories` with `ref: refs/tags/vX.Y.Z`; this needs a GitHub service
 # connection). Gate PRs with a build-validation branch policy.
 parameters:
-  - name: version   # a plumb tag, e.g. v0.3.0
+  - name: version   # a plumb tag, e.g. v0.4.0
     type: string
   - name: check     # config | composition-rules | edge-rules
     type: string
