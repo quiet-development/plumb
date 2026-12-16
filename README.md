@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: quiet-development/plumb@v0.3.0
+      - uses: quiet-development/plumb@v0.4.0
         with:
           check: config            # or composition-rules, edge-rules
 ```
@@ -39,10 +39,13 @@ the input names its rules (T2-D19). `v0.3.0` also changes the generated text (a 
 name, the header, the failure guidance), so run `plumb config` and commit the configs with the
 tag bump, or the config check fails. A service in a `revising` document keeps its committed
 rules, old guidance text included, until the document is cleared again.
+From `v0.4.0`, a service package inside another service package or inside an exemption package is
+an input error (exit 2) in both `plumb` checks, and a Client no longer appears under Not checked
+in the conformance report. The generated text does not change.
 
 Azure Pipelines: `ci/azure/plumb.yml`, a step template (untested; no Azure target yet).
 
-Anywhere else: `uvx --from git+https://github.com/quiet-development/plumb@v0.3.0 plumb config --check`.
+Anywhere else: `uvx --from git+https://github.com/quiet-development/plumb@v0.4.0 plumb config --check`.
 
 ## The service layout
 
@@ -91,6 +94,8 @@ Composition rules (DB-D19, DB-D20), for every service:
 Each "no X → X" rule has a twin for each grouping package in that layer (a proper ancestor of a
 service package, read from the layout), named "(in <package>)": import-linter treats a listed
 module as one unit, so services inside a grouping package need their own rule.
+A service package can't be inside another service package or inside an exemption package (exit 2,
+T2-D29): make them peers, or make the outer one a grouping package.
 
 Edge rules (DB-D22), for each service B with a declaration:
 - `B contract: declared callers only`: B's contract module is importable only by services whose

@@ -206,19 +206,17 @@ def _with_exemptions(layout: ServiceLayout, container: str, ignores: list[str] |
 
 
 def _grouping_packages(layout: ServiceLayout, layer: str) -> list[str]:
-    """Proper ancestors of the layer's service packages, below the layer package, that are not
-    service packages themselves. Read from the layout only: the generator reads no code."""
+    """Proper ancestors of the layer's service packages, below the layer package. None is a
+    service or an exemption package itself: the layout reader rejects a service inside either
+    (T2-D29). Read from the layout only: the generator reads no code."""
     top = layout.layer_packages[layer]
-    services = {s.package for s in layout.services}
     groups = set()
     for s in layout.services:
         if s.layer != layer or not s.package.startswith(top + "."):
             continue
         parts = s.package.split(".")
         for n in range(len(top.split(".")) + 1, len(parts)):
-            ancestor = ".".join(parts[:n])
-            if ancestor not in services:
-                groups.add(ancestor)
+            groups.add(".".join(parts[:n]))
     return sorted(groups)
 
 
