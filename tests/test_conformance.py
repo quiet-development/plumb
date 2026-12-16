@@ -9,18 +9,19 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
+
 from plumb.cli import main
 
-# make_target is provided by tests/conftest.py
+# make_target, make_document are provided by tests/conftest.py
 
 DOC = "docs/design/skeleton.md"
 SRC = "src/sandbox"
 ORDERING = f"{SRC}/managers/ordering/contract.py"
-NO_ROWS = "no Contracts rows in this design document"
+NO_ROWS = "no Contracts rows in any cleared design document"
 PRICE_ROW = (
     "| PricingEngine | PricingEngine | price an order | PricingFacts | PricingPlan | Facts→Plan |\n"
 )
-CONSOLE = ("operations", "Console", "a Client has no contract module")
 
 Target = Callable[..., Path]
 
@@ -65,12 +66,12 @@ def test_clean_target_conforms(make_target: Target) -> None:
     code, record = _check(make_target())
     assert code == 0
     assert _not_matches(record) == set()
-    assert _not_checked(record) == {CONSOLE}
+    assert _not_checked(record) == set()
     assert len(_matches(record, "operations")) == 4
 
 
 def test_seeded_defects_are_reported_exactly(make_target: Target) -> None:
-    """DB-D23 and T2-D20: five findings and four Not checked records, nothing else."""
+    """DB-D23 and T2-D20: five findings and three Not checked records, nothing else."""
     root = make_target()
     # A surplus edge: PricingEngine imports Clock, which its Calls doesn't name.
     _edit(
@@ -128,7 +129,6 @@ def test_seeded_defects_are_reported_exactly(make_target: Target) -> None:
         ("operations", "surplus", "OrderingManager", "Auditing.audit_an_order"),
     }
     assert _not_checked(record) == {
-        CONSOLE,
         ("operations", "Clock", NO_ROWS),
         ("operations", "ShippingAccess", NO_ROWS),
         ("call_edges", "ShippingAccess", "package sandbox.access.shipping not found"),
@@ -294,10 +294,11 @@ def test_a_revising_document_is_an_input_error(make_target: Target) -> None:
 def test_markdown_is_rendered_from_the_record(make_target: Target, capsys) -> None:
     root = make_target()
     _edit(root, ORDERING, "def place_an_order(", "def submit_order(")
+    _edit(root, DOC, "| Clock | Clock | tell the time | | datetime | |\n", "")
     _check(root)
     out = capsys.readouterr().out
     assert "| shortfall | OrderingManager | `OrderingManager: place an order` |" in out
-    assert "- Console: a Client has no contract module" in out
+    assert f"- Clock: {NO_ROWS}" in out
 
 
 # T2c-3c: plumb #2 review fixes, with T2-D22's rulings on 8-11.
@@ -520,3 +521,145 @@ def test_4_a_callee_with_no_layout_entry_has_its_own_detail(make_target: Target)
     assert _finding(record, "call_edges", "shortfall")["detail"] == (
         "no [services.Ledger] in service-layout.toml"
     )
+
+
+# T2-D33: the operations surface's population.
+
+TAX = ("TaxEngine", "Engine", "none")
+TAX_STEP = ("I1", "TaxEngine", "", "r1")
+TAX_ROW = ("TaxEngine", "TaxEngine", "work out tax", "TaxFacts", "TaxPlan")
+
+
+def _refer_to_tax(root: Path) -> None:
+    """TaxEngine is in the layout and the code; OrderingManager calls it, so the checked document
+    has a referenced row for it."""
+    _package(root, "sandbox.engines.tax")
+    _append(root, "service-layout.toml", TAX_LAYOUT)
+    _append(root, f"{SRC}/managers/ordering/manager.py", "\nimport sandbox.engines.tax  # noqa\n")
+    _edit(
+        root,
+        DOC,
+        "PricingEngine, OrderAccess, Clock |\n",
+        "PricingEngine, OrderAccess, Clock, TaxEngine |\n| TaxEngine | Engine | | | |\n",
+    )
+
+
+def _operations_not_checked(record: dict) -> list[tuple[str, str]]:
+    return [(n["service"], n["reason"]) for n in record["surfaces"]["operations"]["not_checked"]]
+
+
+def test_33_a_client_has_no_record_and_a_rowless_referenced_service_has_one(
+    make_target: Target,
+) -> None:
+    """Eric's fixture (T2-D32): zero records for the Client, exactly one for TaxEngine."""
+    root = make_target()
+    _refer_to_tax(root)
+    _edit(root, DOC, "| Console | Console | place an order | sku, quantity | order ID | |\n", "")
+
+    _, record = _check(root)
+
+    assert _not_checked(record) == {("operations", "TaxEngine", NO_ROWS)}
+    assert _operations_not_checked(record) == [("TaxEngine", NO_ROWS)]
+    assert "Console" not in json.dumps(record["surfaces"]["operations"])
+
+
+def test_33_a_client_is_excluded_by_its_layer_not_by_a_missing_contract(
+    make_target: Target,
+) -> None:
+    """The layout reader accepts a `contract` on a Client; the document's Layer still decides."""
+    root = make_target()
+    _edit(
+        root,
+        "service-layout.toml",
+        'package = "sandbox.clients.console"\n',
+        'package = "sandbox.clients.console"\ncontract = "sandbox.clients.console.contract"\n',
+    )
+
+    code, record = _check(root)
+
+    assert code == 0
+    assert _not_checked(record) == set()
+
+
+@pytest.mark.parametrize("status", ["cleared", "revising"])
+def test_33_a_referenced_service_with_rows_in_another_document_has_no_record(
+    make_target: Target, make_document: Callable[..., Path], status: str
+) -> None:
+    root = make_target()
+    _refer_to_tax(root)
+    make_document(root, "tax", [TAX], [TAX_STEP], status=status, contracts=[TAX_ROW])
+
+    code, record = _check(root)
+
+    assert code == 0
+    assert _not_checked(record) == set()
+
+
+def test_33_a_referenced_service_with_no_layout_entry_has_no_operations_record(
+    make_target: Target,
+) -> None:
+    """Call edges already reports the missing entry."""
+    root = make_target()
+    _edit(
+        root,
+        DOC,
+        "PricingEngine, OrderAccess, Clock |\n",
+        "PricingEngine, OrderAccess, Clock, TaxEngine |\n| TaxEngine | Engine | | | |\n",
+    )
+
+    _, record = _check(root)
+
+    assert _not_matches(record) == {("call_edges", "shortfall", "OrderingManager", "TaxEngine")}
+    assert _not_checked(record) == set()
+
+
+def test_33_a_declaring_service_with_rows_only_in_other_documents_names_them(
+    make_target: Target, make_document: Callable[..., Path]
+) -> None:
+    """The map touches Clock and leaves its contract alone, so its rows are in earlier maps."""
+    root = make_target()
+    _edit(root, DOC, "| Clock | Clock | tell the time | | datetime | |\n", "")
+    row = ("Clock", "Clock", "tell the time", "", "datetime")
+    for name in ("time-b", "time-a"):
+        make_document(
+            root, name, [("Clock", "Utility", "none")], [("I1", "Clock", "", "r1")], contracts=[row]
+        )
+
+    code, record = _check(root)
+
+    assert code == 0
+    reason = (
+        "no Contracts rows in this design document; "
+        "rows in docs/design/time-a.md, docs/design/time-b.md"
+    )
+    assert _not_checked(record) == {("operations", "Clock", reason)}
+
+
+def test_33_a_layout_that_makes_a_declared_engine_a_client_is_not_checked(
+    make_target: Target,
+) -> None:
+    """Its declared operations are not dropped in silence; `plumb config` fails on the layers."""
+    root = make_target()
+    _package(root, "sandbox.clients.tax")
+    _append(
+        root,
+        "service-layout.toml",
+        '\n[services.TaxEngine]\nlayer = "Client"\npackage = "sandbox.clients.tax"\n',
+    )
+    _edit(
+        root, DOC, "| Console | Client |", "| TaxEngine | Engine | | | none |\n| Console | Client |"
+    )
+    _edit(
+        root,
+        DOC,
+        "| Console | Console | place an order |",
+        "| TaxEngine | TaxEngine | work out tax | TaxFacts | TaxPlan | |\n"
+        "| Console | Console | place an order |",
+    )
+
+    _edit(root, DOC, "| Clients | Console | I8 |", "| Clients | Console, TaxEngine | I8 |")
+
+    _, record = _check(root)
+
+    reason = "service-layout.toml makes it a Client, with no contract module"
+    assert _not_checked(record) == {("operations", "TaxEngine", reason)}
