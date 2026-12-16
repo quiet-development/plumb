@@ -155,8 +155,8 @@ the record and the Markdown is rendered from it. Per surface, the record has `fi
   from an operation the document forgot.
 - **Not checked** is a record with its reason, never a finding and never a match: a service in
   the operations surface's population with no Contracts rows to compare; a declaring service whose
-  package is not found (its modules finding is the shortfall), or that the layout makes a Client
-  with no contract module and the document doesn't (`plumb config` fails on that).
+  package is not found (its modules finding is the shortfall), or that only one of the document and
+  the layout makes a Client (`plumb config` fails on that).
 - **Input errors (exit 2):** the document is not cleared; an operation name is not lowercase
   words separated by single spaces, or is not unique in its service; a declared contract has no
   binding; a bound class is not a `typing.Protocol` (T2-D21 (4)); `--json` names a file that

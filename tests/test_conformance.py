@@ -663,3 +663,17 @@ def test_33_a_layout_that_makes_a_declared_engine_a_client_is_not_checked(
 
     reason = "service-layout.toml makes it a Client, with no contract module"
     assert _not_checked(record) == {("operations", "TaxEngine", reason)}
+
+
+def test_33_a_document_that_makes_a_layout_manager_a_client_is_not_checked(
+    make_target: Target,
+) -> None:
+    """The opposite mismatch: its declared operations are not dropped in silence either."""
+    root = make_target()
+    _edit(root, DOC, "| OrderingManager | Manager |", "| OrderingManager | Client |")
+    _edit(root, ORDERING, "def place_an_order(", "def submit_order(")
+
+    _, record = _check(root)
+
+    reason = "a Client in this design document; service-layout.toml makes it a Manager"
+    assert _not_checked(record) == {("operations", "OrderingManager", reason)}

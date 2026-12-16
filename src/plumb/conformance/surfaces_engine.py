@@ -177,15 +177,19 @@ def _operations(
     contract_modules: dict[str, ContractModule],
 ) -> Surface:
     """The population is services that have a contract module (T2-D32, T2-D33). The document's
-    Layer excludes a Client, since the layout may name a contract module for one.
+    Layer excludes a Client, since the layout may name a contract module for one. If the two
+    disagree on whether a declaring service is a Client, it is Not checked, never left out.
     """
     findings, not_checked = [], []
     for row in document.services:
+        entry = layout.service(row.service)
         if row.layer == "Client":
+            if row.calls is not None and entry and entry.layer != "Client":
+                reason = f"a Client in this design document; {LAYOUT_FILE} makes it a {entry.layer}"
+                not_checked.append(NotChecked(row.service, reason))
             continue
         with_rows = documents_with_contracts(documents, row.service)
         if row.calls is None:
-            entry = layout.service(row.service)
             if entry and entry.contract and not with_rows:
                 not_checked.append(NotChecked(row.service, NO_CONTRACTS_ROWS))
             continue
