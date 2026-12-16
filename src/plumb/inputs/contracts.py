@@ -90,3 +90,12 @@ def declared_services(documents: Iterable[DesignDocument]) -> frozenset[str]:
     the two checks agree. A revising document's body on disk is its last cleared revision.
     """
     return frozenset(row.service for d in documents for row in d.services if row.calls is not None)
+
+
+def documents_with_contracts(documents: Iterable[DesignDocument], service: str) -> tuple[str, ...]:
+    """The paths of the cleared or revising documents with Contracts rows for a service, sorted
+    (T2-D33). It doesn't say which is the latest.
+    """
+    return tuple(
+        sorted({d.path for d in documents if any(row.service == service for row in d.contracts)})
+    )

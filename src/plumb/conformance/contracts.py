@@ -13,7 +13,8 @@ CALL_EDGES = "call_edges"
 OPERATIONS = "operations"
 SURFACES = (MODULES, CALL_EDGES, OPERATIONS)
 
-NO_CONTRACTS_ROWS = "no Contracts rows in this design document"
+NO_CONTRACTS_ROWS = "no Contracts rows in any cleared design document"
+NO_CONTRACTS_ROWS_HERE = "no Contracts rows in this design document"
 
 
 # What the code has (read by CodeAccess).

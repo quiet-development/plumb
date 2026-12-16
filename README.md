@@ -127,6 +127,12 @@ the record and the Markdown is rendered from it. Per surface, the record has `fi
 - **Call edges** are read with grimp, for each declaring row A, from every module in A's
   package to any module in another service's package. The composition root is not a service,
   so it has no edges here.
+- **The operations surface's population** is services that have a contract module. A service with
+  no contract module gets no record. A service with a contract module but no Contracts rows in any
+  cleared design document is Not checked, with that reason. A declaring service whose rows are
+  only in another cleared design document is Not checked, and the reason names that document. A
+  referenced service with rows in another cleared design document gets no record: this map doesn't
+  change it. A revising document counts as its last cleared revision (T2-D32, T2-D33).
 - **Operations** are read with griffe, statically (T2-D20, T2-D21). The layout binds each
   declared contract to a class in the service's contract module
   (`[services.<S>.contracts] <Contract> = "<Class>"`); a class rename changes the layout only.
@@ -147,14 +153,16 @@ the record and the Markdown is rendered from it. Per surface, the record has `fi
   lowercase words separated by spaces produce) is a surplus like any undeclared method. Its
   detail says "no conforming operation name maps to this method", so the triage can tell it
   from an operation the document forgot.
-- **Not checked** is a record with its reason, never a finding and never a match: a service with
-  no Contracts rows in this document; a Client (it has no contract module); a service whose
-  package is not found (its modules finding is the shortfall).
+- **Not checked** is a record with its reason, never a finding and never a match: a service in
+  the operations surface's population with no Contracts rows to compare; a declaring service whose
+  package is not found (its modules finding is the shortfall), or that only one of the document and
+  the layout makes a Client (`plumb config` fails on that).
 - **Input errors (exit 2):** the document is not cleared; an operation name is not lowercase
   words separated by single spaces, or is not unique in its service; a declared contract has no
   binding; a bound class is not a `typing.Protocol` (T2-D21 (4)); `--json` names a file that
   can't be written.
-- A service's contracts come only from this document (T2-D21 (2)). plumb reads only the
+- The operations compared come only from this document (T2-D21 (2)); other documents are read
+  only for whether they have Contracts rows for a service. plumb reads only the
   contract modules of services with Contracts rows in it, from one griffe load.
 - **Not covered:** a grouping package's `__init__.py` can hold code or re-exports that make it a
   facade over its services. The modules surface doesn't see that (T2-D22 (9)).

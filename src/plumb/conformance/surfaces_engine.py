@@ -1,5 +1,6 @@
 """The conformance check's three surfaces (T2-D2, T2-D20, T2-D21): modules, call edges and
-operations. Each compares one cleared document's declaring rows with the code.
+operations. Each compares one cleared document's declaring rows with the code; operations also
+records the referenced services no document has Contracts rows for (T2-D33).
 """
 
 import re
@@ -10,6 +11,7 @@ from plumb.conformance.contracts import (
     MATCH,
     MODULES,
     NO_CONTRACTS_ROWS,
+    NO_CONTRACTS_ROWS_HERE,
     OPERATIONS,
     SHORTFALL,
     SURPLUS,
@@ -31,6 +33,7 @@ from plumb.inputs.contracts import (
     ServiceLayout,
     ServiceRow,
     declared_services,
+    documents_with_contracts,
 )
 
 # T2-D21 (6): words of a lowercase ASCII letter then lowercase letters or digits, single spaces.
@@ -38,6 +41,8 @@ OPERATION_NAME = re.compile(r"[a-z][a-z0-9]*(?: [a-z][a-z0-9]*)*")
 # The method names that some conforming operation name maps to (T2-D20 (2)).
 METHOD_NAME = re.compile(r"[a-z][a-z0-9]*(?:_[a-z][a-z0-9]*)*")
 UNDECLARED = "no Contracts row declares this operation"
+# Reached only if the layout makes a Client of a service the document places in another layer.
+NO_CONTRACT_MODULE = f"{LAYOUT_FILE} makes it a Client, with no contract module"
 NO_NAME = "no conforming operation name maps to this method"
 
 
@@ -59,14 +64,15 @@ class SurfacesEngine:
             raise PlumbError(f"{document.path}: status is {document.status}; check a cleared one")
         _check_operation_names(document)
         declaring = [row for row in document.services if row.calls is not None]
-        declared = declared_services([*documents, document])
+        in_force = (*documents, document)
+        declared = declared_services(in_force)
         return ConformanceReport(
             document=document.path,
             map=document.map,
             surfaces={
                 MODULES: _modules(declaring, layout, code, declared),
                 CALL_EDGES: _call_edges(declaring, layout, code),
-                OPERATIONS: _operations(declaring, document, layout, code, contract_modules),
+                OPERATIONS: _operations(document, in_force, layout, code, contract_modules),
             },
         )
 
@@ -164,25 +170,46 @@ def _call_edges(declaring: list[ServiceRow], layout: ServiceLayout, code: CodeGr
 
 
 def _operations(
-    declaring: list[ServiceRow],
     document: DesignDocument,
+    documents: tuple[DesignDocument, ...],
     layout: ServiceLayout,
     code: CodeGraph,
     contract_modules: dict[str, ContractModule],
 ) -> Surface:
+    """The population is services that have a contract module (T2-D32, T2-D33). The document's
+    Layer excludes a Client, since the layout may name a contract module for one. If the two
+    disagree on whether a declaring service is a Client, it is Not checked, never left out.
+    """
     findings, not_checked = [], []
-    for row in declaring:
+    for row in document.services:
+        entry = layout.service(row.service)
+        if row.layer == "Client":
+            if row.calls is not None and entry and entry.layer != "Client":
+                reason = f"a Client in this design document; {LAYOUT_FILE} makes it a {entry.layer}"
+                not_checked.append(NotChecked(row.service, reason))
+            continue
+        with_rows = documents_with_contracts(documents, row.service)
+        if row.calls is None:
+            if entry and entry.contract and not with_rows:
+                not_checked.append(NotChecked(row.service, NO_CONTRACTS_ROWS))
+            continue
         rows = [c for c in document.contracts if c.service == row.service]
         built = _built(layout, code, row.service)
         if not rows:
-            not_checked.append(NotChecked(row.service, NO_CONTRACTS_ROWS))
+            not_checked.append(NotChecked(row.service, _no_rows(with_rows)))
         elif isinstance(built, NotChecked):
             not_checked.append(built)
         elif built.contract is None:
-            not_checked.append(NotChecked(row.service, f"a {built.layer} has no contract module"))
+            not_checked.append(NotChecked(row.service, NO_CONTRACT_MODULE))
         else:
             findings.extend(_service_operations(built, rows, contract_modules[built.contract]))
     return Surface(findings=tuple(findings), not_checked=tuple(not_checked))
+
+
+def _no_rows(elsewhere: tuple[str, ...]) -> str:
+    if not elsewhere:
+        return NO_CONTRACTS_ROWS
+    return f"{NO_CONTRACTS_ROWS_HERE}; rows in {', '.join(elsewhere)}"
 
 
 def _service_operations(

@@ -12,6 +12,10 @@ SERVICES_HEAD = (
     "| Service | Layer | Encapsulates | Introduced in | Calls |\n"
     "|---------|-------|--------------|---------------|-------|\n"
 )
+CONTRACTS_HEAD = (
+    "| Service | Contract | Operation | Input | Output | Type pair |\n"
+    "|---------|----------|-----------|-------|--------|-----------|\n"
+)
 INCREMENTS_HEAD = (
     "| ID | Increment | Kind | Pulse | Touches | Depends on | Order | Decided by | Published |\n"
     "|----|-----------|------|-------|---------|------------|-------|------------|-----------|\n"
@@ -36,7 +40,8 @@ def make_target(tmp_path: Path) -> Callable[..., Path]:
 @pytest.fixture
 def make_document() -> Callable[..., Path]:
     """Writes a wayfinder-design/2 document. `services`: (name, layer, calls) with calls None for
-    a blank cell; `increments`: (id, touches, depends_on, published)."""
+    a blank cell; `increments`: (id, touches, depends_on, published); `contracts`: (service,
+    contract, operation, input, output)."""
 
     def _factory(
         root: Path,
@@ -45,16 +50,20 @@ def make_document() -> Callable[..., Path]:
         increments: list[tuple[str, str, str, str]],
         status: str = "cleared",
         fmt: str = "wayfinder-design/2",
+        contracts: list[tuple[str, str, str, str, str]] | None = None,
     ) -> Path:
         rows = "".join(f"| {s} | {layer} | | | {calls or ''} |\n" for s, layer, calls in services)
         incs = "".join(
             f"| {i} | {i}: work | | | {touches} | {deps} | 1 | scratch:x.md | {published} |\n"
             for i, touches, deps, published in increments
         )
+        ops = "".join(f"| {' | '.join(c)} | |\n" for c in contracts or [])
+        contracts_section = f"## Contracts\n\n{CONTRACTS_HEAD}{ops}\n" if ops else ""
         text = (
             f"---\nformat: {fmt}\nmap: {map_name}\nstatus: {status}\n"
             "revision: 1\nchanged: []\n---\n\n"
             f"# {map_name}\n\n## Services\n\n{SERVICES_HEAD}{rows}\n"
+            f"{contracts_section}"
             f"## Increments\n\n{INCREMENTS_HEAD}{incs}\n## Rules and planning assumptions\n\n"
         )
         path = root / "docs" / "design" / f"{map_name}.md"
