@@ -34,6 +34,7 @@ from plumb.inputs.contracts import (
     ServiceRow,
     declared_services,
     documents_with_contracts,
+    place_packages,
 )
 
 # T2-D21 (6): words of a lowercase ASCII letter then lowercase letters or digits, single spaces.
@@ -44,6 +45,8 @@ UNDECLARED = "no Contracts row declares this operation"
 # Reached only if the layout makes a Client of a service the document places in another layer.
 NO_CONTRACT_MODULE = f"{LAYOUT_FILE} makes it a Client, with no contract module"
 NO_NAME = "no conforming operation name maps to this method"
+# T2-D39: the glossary term for a package the layout doesn't place.
+UNPLACED = "unplaced package: not a layout service, exemption or grouping package"
 
 
 def method_name(operation: str) -> str:
@@ -105,33 +108,18 @@ def _modules(
 def _undeclared_packages(
     layout: ServiceLayout, code: CodeGraph, declared: frozenset[str]
 ) -> list[Finding]:
-    """The surplus scan (T2-D22 (9)). Under each layer package, every module is one of: a
-    layout service package (stop; a surplus if no document declares it), an exemption package
-    (stop), a grouping package, a proper ancestor of a service package (recurse into it), or
-    anything else (a surplus).
+    """The surplus scan (T2-D22 (9)): a layout service package that no document declares, and
+    every unplaced package. The partition is `place_packages`, which the import-direction step
+    also calls (T2-D36 (2)).
     """
     owners = {s.package: s.name for s in layout.services}
-    # The composition root is not an exemption, but the scan must not report it either. Only
-    # `plumb config` checks that it sits directly under the root package; the layout reader
-    # doesn't, so the scan can meet it under a layer package.
-    not_scanned = {e.package for e in (layout.composition_root, *layout.exemptions)}
-    findings = []
-    stack = sorted(set(layout.layer_packages.values()), reverse=True)
-    while stack:
-        parent = stack.pop()
-        children = sorted(m for m in code.modules if m.rpartition(".")[0] == parent)
-        for module in reversed(children):
-            if module in not_scanned:
-                continue
-            if module in owners:
-                if owners[module] not in declared:
-                    reason = f"no cleared or revising document declares {owners[module]}"
-                    findings.append(Finding(SURPLUS, owners[module], module, reason))
-            elif any(_within(p, module) for p in owners):
-                stack.append(module)
-            else:
-                reason = "not a layout service, exemption or grouping package"
-                findings.append(Finding(SURPLUS, None, module, reason))
+    partition = place_packages(layout, code.modules)
+    findings = [
+        Finding(SURPLUS, owners[p], p, f"no cleared or revising document declares {owners[p]}")
+        for p in partition.services
+        if owners[p] not in declared
+    ]
+    findings += [Finding(SURPLUS, None, p, UNPLACED) for p in partition.unplaced]
     return sorted(findings, key=lambda f: f.subject)
 
 
