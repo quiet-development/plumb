@@ -21,7 +21,13 @@ class SourceAccess:
     def read(self, root_package: str) -> Source:
         package_dir = self._path / root_package
         if not package_dir.is_dir():
-            raise PlumbError(f"{root_package}: no package folder at {self._rel(package_dir)}")
+            raise PlumbError(
+                f"{root_package}: no package folder at {self._rel(package_dir)}; set the "
+                "python-path input to the folder that holds it (`.` for the repo root)"
+            )
+        if root_package in sys.modules:
+            # find_spec returns the loaded module's spec, so grimp would read plumb's own copy.
+            raise PlumbError(f"{root_package}: plumb has a module of that name loaded; rename it")
         files = tuple(
             self._file(f) for f in sorted(package_dir.rglob("*.py")) if "__pycache__" not in f.parts
         )
@@ -31,8 +37,9 @@ class SourceAccess:
         """Each top-level name that resolves to a file in the repository, with that file.
 
         The places searched are the python path and the repo root, which pytest and `python -m`
-        put on the path. A regular package or a module wins; a folder without `__init__.py` is a
-        namespace package, which a stdlib module of the same name wins over.
+        put on the path. Only a regular package or a module counts: a folder without `__init__.py`
+        is a namespace package, which any installed package of that name wins over, and plumb
+        can't see what the target installs.
         """
         found = {}
         for name in sorted(names):
@@ -66,16 +73,14 @@ class SourceAccess:
         return frozenset(graph.modules)
 
     def _rel(self, path: Path) -> str:
-        return path.resolve().relative_to(self._root.resolve()).as_posix()
+        try:
+            return path.resolve().relative_to(self._root.resolve()).as_posix()
+        except ValueError:
+            raise PlumbError(f"{path} resolves outside the repo root {self._root}") from None
 
 
 def _resolve(base: Path, name: str) -> Path | None:
     for regular in (base / f"{name}.py", base / name / "__init__.py"):
         if regular.is_file():
             return regular
-    folder = base / name
-    if folder.is_dir() and name not in sys.stdlib_module_names:
-        first = next((f for f in sorted(folder.rglob("*.py"))), None)
-        if first:
-            return folder
     return None

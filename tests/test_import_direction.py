@@ -158,10 +158,13 @@ def test_a_refusal_also_prints_the_findings(make_target, capsys) -> None:
     assert "unread file" in out and "dynamic import" in out
 
 
-def test_a_stdlib_name_with_a_folder_of_that_name_is_not_escaping(make_target, capsys) -> None:
-    """A folder without `__init__.py` is a namespace package, which a stdlib module wins over."""
+@pytest.mark.parametrize("name", ["json", "alembic"])
+def test_a_folder_without_init_is_not_escaping(name: str, make_target, capsys) -> None:
+    """A namespace folder loses to any installed package of that name (`alembic init` makes one)."""
     root = make_target()
-    _apply(root, {"json/notes.py": "X = 1\n", ENGINE: "import json\nimport importlib.resources\n"})
+    _apply(
+        root, {f"{name}/env.py": "X = 1\n", ENGINE: f"import {name}\nimport importlib.resources\n"}
+    )
     code, out = _step(root, capsys)
     assert code == 0, out
 
@@ -190,3 +193,19 @@ def test_unplaced_comes_from_the_function_the_modules_surface_uses() -> None:
         assert "place_packages(" in inspect.getsource(module), module.__name__
     assert [f.name for f in Partition.__dataclass_fields__.values()][3] == "unplaced"
     assert callable(place_packages)
+
+
+def test_a_path_outside_the_repo_is_a_refusal(make_target, capsys) -> None:
+    root = make_target()
+    code = main(["imports", "--root", str(root), "--python-path", "../elsewhere"])
+    assert code == REFUSAL
+
+
+def test_a_root_package_plumb_has_loaded_is_a_refusal(make_target, capsys) -> None:
+    root = make_target()
+    layout = root / "service-layout.toml"
+    layout.write_text(layout.read_text().replace('"sandbox', '"pytest'), encoding="utf-8")
+    (root / "src" / "sandbox").rename(root / "src" / "pytest")
+    code = main(["imports", "--root", str(root), "--python-path", "src"])
+    assert code == REFUSAL
+    assert "plumb has a module of that name loaded" in capsys.readouterr().err

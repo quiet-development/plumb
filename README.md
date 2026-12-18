@@ -49,7 +49,9 @@ a refusal (exit 2) in both `plumb` checks, and a Client no longer appears under 
 in the conformance report. The generated text does not change.
 From `v0.5.0`, `composition-rules` runs `plumb imports` before `lint-imports` (see below): a tree
 with an unread file or an unplaced package is refused (exit 2), and an escaping or dynamic import
-fails the check (exit 1). The dependencies are pinned exactly. The generated text does not
+fails the check (exit 1). `plumb imports` reads the root package only in the `python-path`
+folder: a target with its root package at the repo root sets `python-path: "."`, or the step
+refuses. The dependencies are pinned exactly; Python's own version is not. The generated text does not
 change; the conformance report's reason for an unplaced package now starts "unplaced package".
 
 Azure Pipelines: `ci/azure/plumb.yml`, a step template (untested; no Azure target yet).
@@ -70,7 +72,9 @@ is the service layout's `root_package`, in the `python-path` folder.
   surplus; both call one function, `place_packages`, whose fourth group is `unplaced`.
 - **Escaping import** (a forbidden import): an import in the target's package that resolves to a
   file in the repository outside that package. plumb looks in the `python-path` folder and the
-  repo root. A folder with no `__init__.py` and a stdlib module's name is not counted.
+  repo root, and counts only a module or a regular package: a folder with no `__init__.py` loses
+  to any installed package of its name, and plumb can't see what the target installs (a known
+  gap).
 - **Dynamic import** (a forbidden import): an import in the target's package made by a call
   (`importlib.import_module`, `__import__`, an `importlib.util` loader) rather than an import
   statement. Only these named forms are found; `getattr(importlib, name)` gets past them.
