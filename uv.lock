@@ -178,10 +178,11 @@ wheels = [
 
 [[package]]
 name = "plumb"
-version = "0.4.0"
+version = "0.5.0"
 source = { editable = "." }
 dependencies = [
     { name = "griffelib" },
+    { name = "grimp" },
     { name = "import-linter" },
 ]
 
@@ -193,7 +194,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "griffelib", specifier = ">=2.4,<2.5" },
+    { name = "griffelib", specifier = "==2.4.1" },
+    { name = "grimp", specifier = "==3.20" },
     { name = "import-linter", specifier = "==2.15" },
 ]
 

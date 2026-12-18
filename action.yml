@@ -5,7 +5,8 @@ inputs:
     description: >-
       `config` runs the config check (`plumb config --check`). `composition-rules` and
       `edge-rules` run the import-direction check (lint-imports) on the composition rules or
-      on the edge rules.
+      on the edge rules; `composition-rules` first runs `plumb imports`, which refuses an
+      unread file or an unplaced package and finds escaping and dynamic imports.
     required: true
   root:
     description: The target repo root, relative to the workspace.
@@ -28,7 +29,13 @@ runs:
       run: |
         case "$CHECK" in
           config)            uvx --from "$GITHUB_ACTION_PATH" plumb config --check ;;
-          composition-rules) uvx --from "$GITHUB_ACTION_PATH" lint-imports --config importlinter.composition.toml --no-cache ;;
+          composition-rules)
+            # A refusal (exit 2) stops here: lint-imports can't evaluate the tree. A finding
+            # (exit 1) lets lint-imports run, so one run shows both causes.
+            uvx --from "$GITHUB_ACTION_PATH" plumb imports --python-path "$PYTHONPATH" && step=0 || step=$?
+            if [ "$step" -eq 2 ]; then exit 2; fi
+            uvx --from "$GITHUB_ACTION_PATH" lint-imports --config importlinter.composition.toml --no-cache || exit 1
+            exit "$step" ;;
           edge-rules)        uvx --from "$GITHUB_ACTION_PATH" lint-imports --config importlinter.edges.toml --no-cache ;;
           *) echo "plumb action: unknown check '$CHECK' (config, composition-rules, edge-rules)"; exit 2 ;;
         esac

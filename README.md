@@ -8,13 +8,18 @@ layers (Client, Manager, Engine, ResourceAccess, Utility). Its design documents 
 |---|---|---|---|
 | `plumb config` | — | by hand, after a design document or the service layout changes | writes `importlinter.composition.toml` and `importlinter.edges.toml` |
 | `plumb config --check` | the config check | every PR | a stale config (exit 1, with a diff) |
+| `plumb imports` | the import-direction check: its own rules, before the composition rules | every PR | an escaping or dynamic import (exit 1); a refusal for an unread file or an unplaced package (exit 2) |
 | `lint-imports --config importlinter.composition.toml` | the import-direction check: composition rules | every PR | imports the composition rules forbid |
 | `lint-imports --config importlinter.edges.toml` | the import-direction check: edge rules | every PR (advisory until calibrated) | imports the edge rules forbid |
 | `plumb conformance <document>` | the conformance check | once per delivered map | a match, surplus or shortfall per finding, on three surfaces (exit 1 if any finding is not a match) |
 
-Exit codes for `plumb`: 0 ok; 1 a stale config, or a conformance finding that is not a match;
-2 an input error (the message says what to fix).
-plumb pins `import-linter==2.15`, so one tag moves the generator and the checker together.
+Exit codes for `plumb`: 0 ok; 1 a finding (a stale config, a forbidden import, or a conformance
+finding that is not a match); 2 a refusal: input the check can't evaluate, named in the message.
+A refusal is not a finding.
+
+A target pins one plumb commit, named by its tag, and that commit locks every dependency that can
+change a verdict: `import-linter`, `grimp` and `griffelib` are pinned with `==` to the versions in
+`uv.lock`, and CI's `pins` job installs plumb the way a target does and checks them (T2-D38 (d)).
 
 ## Use it
 
@@ -26,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: quiet-development/plumb@v0.4.0
+      - uses: quiet-development/plumb@v0.5.0
         with:
           check: config            # or composition-rules, edge-rules
 ```
@@ -40,12 +45,38 @@ name, the header, the failure guidance), so run `plumb config` and commit the co
 tag bump, or the config check fails. A service in a `revising` document keeps its committed
 rules, old guidance text included, until the document is cleared again.
 From `v0.4.0`, a service package inside another service package or inside an exemption package is
-an input error (exit 2) in both `plumb` checks, and a Client no longer appears under Not checked
+a refusal (exit 2) in both `plumb` checks, and a Client no longer appears under Not checked
 in the conformance report. The generated text does not change.
+From `v0.5.0`, `composition-rules` runs `plumb imports` before `lint-imports` (see below): a tree
+with an unread file or an unplaced package is refused (exit 2), and an escaping or dynamic import
+fails the check (exit 1). The dependencies are pinned exactly. The generated text does not
+change; the conformance report's reason for an unplaced package now starts "unplaced package".
 
 Azure Pipelines: `ci/azure/plumb.yml`, a step template (untested; no Azure target yet).
 
-Anywhere else: `uvx --from git+https://github.com/quiet-development/plumb@v0.4.0 plumb config --check`.
+Anywhere else: `uvx --from git+https://github.com/quiet-development/plumb@v0.5.0 plumb config --check`.
+
+## The import-direction step's own rules
+
+The composition and edge rules are true only if what they assume holds. `plumb imports` checks
+it, on the graph `lint-imports` reads, before `lint-imports` runs (T2-D36). The target's package
+is the service layout's `root_package`, in the `python-path` folder.
+
+- **Unread file** (a refusal): a `.py` file under the target's package that is not a module in
+  the import graph, for example in a folder with no `__init__.py`. Put an `__init__.py` in every
+  folder under the root package.
+- **Unplaced package** (a refusal): a package under a layer that the service layout places as no
+  service, exemption or grouping package. The conformance check reports the same package as a
+  surplus; both call one function, `place_packages`, whose fourth group is `unplaced`.
+- **Escaping import** (a forbidden import): an import in the target's package that resolves to a
+  file in the repository outside that package. plumb looks in the `python-path` folder and the
+  repo root. A folder with no `__init__.py` and a stdlib module's name is not counted.
+- **Dynamic import** (a forbidden import): an import in the target's package made by a call
+  (`importlib.import_module`, `__import__`, an `importlib.util` loader) rather than an import
+  statement. Only these named forms are found; `getattr(importlib, name)` gets past them.
+
+No exemption allows an escaping or dynamic import. A refusal stops the step before
+`lint-imports`; a finding doesn't, so one run shows both causes.
 
 ## The service layout
 
@@ -188,16 +219,16 @@ the record and the Markdown is rendered from it. Per surface, the record has `fi
   cleared again. Declarations of its callees come from cleared documents only.
 - **Layers.** The design document is authoritative for the layer of any service it names; the
   layout's layer applies to rules-only services. plumb fails if the two disagree (T2-D3).
-- **Two subsystems.** `plumb.config` and `plumb.conformance` each have one Manager, and the
-  CLI enters each through it. They share only `plumb.inputs`, the layout and document readers
+- **Three subsystems.** `plumb.config`, `plumb.conformance` and `plumb.imports` each have one
+  Manager, and the CLI enters each through it. They share only `plumb.inputs`, the layout and document readers
   and their contract module.
 - **Its own reader.** plumb reads only the front matter, Services, Contracts and Increments,
   and fails on anything it can't read (T2-D10: version 2 only). It doesn't import
   design-to-board's reader: that lives in another repo and trust domain, changes with
   design-to-board's checks, and validates far more than plumb needs. design-to-board runs the format's checks before a
   document is cleared.
-- **The import-direction check reads no documents.** It reads only the generated config and
-  the code (T2-D2, framing (b)). The generator and the conformance check read documents.
+- **The import-direction check reads no documents.** It reads only the generated config, the
+  service layout and the code (T2-D2, framing (b)). The generator and the conformance check read documents.
 - **The comment above each service's rules names the service only.** A service moving between
   documents, or between cleared and revising, changes no text unless a rule changes.
 
@@ -213,4 +244,5 @@ uv run lint-imports            # plumb's own layers: cli -> managers -> engines 
 `tests/fixtures/target` is a copy of the sandbox skeleton (`quiet-development/squadra-sandbox`)
 with its configs generated by plumb. Its method names match the document's operation names,
 and the layout binds every contract. After a change to what plumb generates, run
-`uv run plumb config --root tests/fixtures/target`.
+`uv run plumb config --root tests/fixtures/target`. `tests/test_import_direction.py` has a fixture
+per rule of `plumb imports`; `lint-imports` alone passes each one.

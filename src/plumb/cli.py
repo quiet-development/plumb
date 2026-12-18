@@ -1,7 +1,8 @@
 """The `plumb` command.
 
-Exit codes: 0 ok; 1 a stale config (`config --check`) or a finding that is not a match
-(`conformance`); 2 an input error.
+Exit codes: 0 ok; 1 a finding: a stale config (`config --check`), a forbidden import
+(`imports`), or a finding that is not a match (`conformance`); 2 a refusal: input the check
+can't evaluate (T2-D39).
 """
 
 import argparse
@@ -10,6 +11,8 @@ from pathlib import Path
 
 from plumb.config.manager import ConfigManager
 from plumb.conformance.manager import ConformanceManager
+from plumb.imports.contracts import ImportsReport
+from plumb.imports.manager import ImportsManager
 from plumb.inputs.contracts import PlumbError
 
 
@@ -25,7 +28,17 @@ def main(argv: list[str] | None = None) -> int:
     conformance.add_argument("document", help="the document's path from the target repo root")
     conformance.add_argument("--root", type=Path, default=Path.cwd(), help="target repo root")
     conformance.add_argument("--json", type=Path, help="also write the JSON record to this file")
+    imports = commands.add_parser(
+        "imports",
+        help="the import-direction step's own rules, run before lint-imports",
+    )
+    imports.add_argument("--root", type=Path, default=Path.cwd(), help="target repo root")
+    imports.add_argument(
+        "--python-path", default="src", help="the root package's folder, relative to --root"
+    )
     args = parser.parse_args(argv)
+    if args.command == "imports":
+        return _imports(args.root.resolve(), args.python_path)
     if args.command == "conformance":
         return _conformance(args.root.resolve(), args.document, args.json)
     return _config(args.root.resolve(), args.check)
@@ -49,6 +62,46 @@ def _config(root: Path, check: bool) -> int:
         print(f"plumb config --check: {stale.path} is stale; run `plumb config`")
         print(stale.diff)
     return 1
+
+
+def _imports(root: Path, python_path: str) -> int:
+    try:
+        report = ImportsManager(root, python_path).check()
+    except PlumbError as exc:
+        print(f"plumb: {exc}", file=sys.stderr)
+        return 2
+    for line in _imports_lines(report):
+        print(f"plumb imports: {line}")
+    return 2 if report.refused else 0 if report.ok else 1
+
+
+def _imports_lines(report: ImportsReport) -> list[str]:
+    if report.ok:
+        return ["no unread file, unplaced package, escaping import or dynamic import"]
+    lines = []
+    if report.refused:
+        lines.append("refusal (exit 2): the import-direction check can't evaluate this tree")
+    lines += [
+        f"unread file {path}: not a module in the import graph, so no rule reads it. "
+        "Put an __init__.py in every folder under the root package"
+        for path in report.unread_files
+    ]
+    lines += [
+        f"unplaced package {package}: service-layout.toml places it as no service, exemption "
+        "or grouping package. Add its service's entry, or move the code into a placed package"
+        for package in report.unplaced_packages
+    ]
+    lines += [
+        f"escaping import of {s.name} at {s.path}:{s.line}: it resolves to {s.resolves_to}, "
+        "outside the root package (a forbidden import; no exemption allows it)"
+        for s in report.escaping_imports
+    ]
+    lines += [
+        f"dynamic import ({s.name}) at {s.path}:{s.line}: use an import statement "
+        "(a forbidden import; no exemption allows it)"
+        for s in report.dynamic_imports
+    ]
+    return lines
 
 
 def _conformance(root: Path, document: str, json_path: Path | None) -> int:

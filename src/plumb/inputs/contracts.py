@@ -99,3 +99,41 @@ def documents_with_contracts(documents: Iterable[DesignDocument], service: str) 
     return tuple(
         sorted({d.path for d in documents if any(row.service == service for row in d.contracts)})
     )
+
+
+@dataclass(frozen=True, slots=True)
+class Partition:
+    """Every module under a layer package, in T2-D22 (9)'s groups, each sorted."""
+
+    services: tuple[str, ...]  # layout service packages (not scanned below)
+    exemptions: tuple[str, ...]  # exemption packages and the composition root (not scanned below)
+    grouping: tuple[str, ...]  # proper ancestors of a service package (scanned below)
+    unplaced: tuple[str, ...]  # anything else: an unplaced package (T2-D39)
+
+
+def place_packages(layout: ServiceLayout, modules: Iterable[str]) -> Partition:
+    """The one partition of the code under each layer package (T2-D22 (9), T2-D36 (2)).
+
+    The conformance check's modules surface reports `unplaced` as a surplus; the import-direction
+    step refuses a tree with any. Grouping is derived from the layout, never declared in it.
+    """
+    modules = frozenset(modules)
+    services = {s.package for s in layout.services}
+    # Only `plumb config` checks that the composition root sits directly under the root package,
+    # so the scan can meet it under a layer package; it is never reported.
+    exempt = {e.package for e in (layout.composition_root, *layout.exemptions)}
+    groups: dict[str, list[str]] = {"s": [], "e": [], "g": [], "u": []}
+    stack = sorted(set(layout.layer_packages.values()))
+    while stack:
+        parent = stack.pop()
+        for module in (m for m in modules if m.rpartition(".")[0] == parent):
+            if module in exempt:
+                groups["e"].append(module)
+            elif module in services:
+                groups["s"].append(module)
+            elif any(p.startswith(module + ".") for p in services):
+                groups["g"].append(module)
+                stack.append(module)
+            else:
+                groups["u"].append(module)
+    return Partition(*(tuple(sorted(groups[k])) for k in "segu"))
