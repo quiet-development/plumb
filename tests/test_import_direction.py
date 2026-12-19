@@ -452,3 +452,25 @@ def test_the_walk_does_not_follow_a_link_out_of_the_repo(
     code, out = _step(root, capsys)
     assert code == FINDING, out
     assert "names `pkg/__init__.py`" in out, out
+
+
+# The review of f97f756: one entry test for every step of the walk.
+
+
+def test_an_init_linked_out_of_the_repo_is_absent(make_target, tmp_path: Path, capsys) -> None:
+    target = tmp_path / "elsewhere.py"
+    target.write_text("X = 1\n")
+    root = make_target()
+    _apply(root, {"helpers/util.py": "X = 1\n", ENGINE: "import helpers\n"})
+    (root / "helpers" / "__init__.py").symlink_to(target)
+    code, out = _step(root, capsys)
+    assert code == 0, out
+
+
+def test_a_link_loop_names_no_file(make_target, capsys) -> None:
+    root = make_target()
+    _apply(root, {"pkg/__init__.py": "", ENGINE: "import pkg.loop\n"})
+    (root / "pkg" / "loop").symlink_to("loop")
+    code, out = _step(root, capsys)
+    assert code == FINDING, out
+    assert "names `pkg/__init__.py`" in out, out

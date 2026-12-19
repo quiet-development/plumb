@@ -86,11 +86,6 @@ class SourceAccess:
             raise PlumbError(f"{path} resolves outside the repo root {self._root}") from None
 
 
-def _inside(path: Path, root: Path) -> bool:
-    """A path a link leads out of the repository is not in the repository."""
-    return path.resolve().is_relative_to(root)
-
-
 def _resolve(base: Path, name: str, root: Path) -> tuple[Path, Path | None] | None:
     """The file `name` names from `base`, and the first folder with no `__init__.py` it crossed.
 
@@ -111,16 +106,29 @@ def _walk(
     entries = _entries(folder)
     found = None
     sub = folder / segment
-    if segment in entries and _inside(sub, root) and _is(sub, Path.is_dir):
+    if _entry(sub, entries, root, Path.is_dir):
         init = sub / "__init__.py"
-        has_init = "__init__.py" in _entries(sub) and _is(init, Path.is_file)
+        has_init = _entry(init, _entries(sub), root, Path.is_file)
         found = _walk(sub, rest, bare or (None if has_init else sub), root) if rest else None
         if found is None and has_init:
             found = init, bare
     module = folder / f"{segment}.py"
-    if found is None and f"{segment}.py" in entries and _inside(module, root):
-        found = (module, bare) if _is(module, Path.is_file) else None
+    if found is None and _entry(module, entries, root, Path.is_file):
+        found = module, bare
     return found
+
+
+def _entry(path: Path, entries: frozenset[str], root: Path, kind) -> bool:
+    """The one test for each step of the walk: the name is a folder entry in its own case, it
+    doesn't lead out of the repository or into a link loop, and it is of the kind wanted."""
+    if path.name not in entries:
+        return False
+    try:
+        if not path.resolve().is_relative_to(root):
+            return False
+    except RuntimeError:  # a link loop: Python can't load it either
+        return False
+    return _is(path, kind)
 
 
 def _entries(folder: Path) -> frozenset[str]:
