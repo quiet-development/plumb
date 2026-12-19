@@ -83,9 +83,24 @@ class ImportRulesEngine:
             for field in ("source_modules", "forbidden_modules", "modules", "containers"):
                 names = contract.get(field, [])
                 missing += [m for m in names if m not in present(names)]
+            layers = _layer_modules(contract)
+            missing += [m for m in layers if m not in present(layers)]
             kept.append(contract)
         runnable = {"tool": {"importlinter": {**settings, "contracts": kept}}}
         return runnable, tuple(skipped), tuple(dict.fromkeys(missing))
+
+
+def _layer_modules(contract: dict) -> list[str]:
+    """Each required layer's module: `container.layer`, or the layer itself with no container.
+    A layer in parentheses is optional in import-linter, so its absence is no input error."""
+    layers = [
+        name.strip()
+        for entry in contract.get("layers", [])
+        for name in entry.replace(":", "|").split("|")
+        if name.strip() and not name.strip().startswith("(")
+    ]
+    containers = contract.get("containers", [])
+    return [f"{c}.{n}" for c in containers for n in layers] if containers else layers
 
 
 def _in_any(module: str, packages: list[str]) -> bool:

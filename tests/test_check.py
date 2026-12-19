@@ -309,3 +309,21 @@ def test_an_edge_to_an_undeclared_unbuilt_callee_stays_a_shortfall(
     code, out = _run(argv, capsys)
     assert code == 1, out
     assert "RefundsEngine" in out and "shortfall" in out
+
+
+def test_a_missing_layer_package_is_a_refusal(make_target) -> None:
+    """The rule covers every module a contract names, a layer included (review of f31344e)."""
+    from plumb.imports.rules_engine import ImportRulesEngine
+    from plumb.inputs.service_layout_access import ServiceLayoutAccess
+
+    layout = ServiceLayoutAccess(make_target()).read()
+    contract = {
+        "id": "layers",
+        "type": "layers",
+        "containers": ["sandbox"],
+        "layers": ["managers | clients", "engines", "(optional)", "utilities"],
+    }
+    config = {"tool": {"importlinter": {"root_package": "sandbox", "contracts": [contract]}}}
+    graph = frozenset({"sandbox", "sandbox.managers", "sandbox.clients", "sandbox.engines"})
+    _, _, missing = ImportRulesEngine().runnable(config, layout, graph)
+    assert missing == ("sandbox.utilities",)
