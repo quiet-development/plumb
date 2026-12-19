@@ -427,3 +427,28 @@ def test_a_folder_plumb_cannot_read_is_a_refusal(make_target, capsys) -> None:
         (root / "data").chmod(0o755)
     assert code == REFUSAL, out
     assert "data" in out and "can't read" in out, out
+
+
+# The review of 4416ba6.
+
+
+def test_a_later_name_in_one_statement_is_still_checked(make_target, capsys) -> None:
+    root = make_target()
+    _apply(root, {"src/helpers.py": "X = 1\n", ENGINE: "from src import sandbox, helpers\n"})
+    code, out = _step(root, capsys)
+    assert code == FINDING, out
+    assert "names `src/helpers.py`" in out, out
+
+
+def test_the_walk_does_not_follow_a_link_out_of_the_repo(
+    make_target, tmp_path: Path, capsys
+) -> None:
+    outside = tmp_path / "elsewhere" / "ext"
+    outside.mkdir(parents=True)
+    (outside / "mod.py").write_text("X = 1\n")
+    root = make_target()
+    _apply(root, {"pkg/__init__.py": "", ENGINE: "import pkg.ext.mod\n"})
+    (root / "pkg" / "ext").symlink_to(outside, target_is_directory=True)
+    code, out = _step(root, capsys)
+    assert code == FINDING, out
+    assert "names `pkg/__init__.py`" in out, out

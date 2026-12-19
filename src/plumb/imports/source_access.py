@@ -44,8 +44,8 @@ class SourceAccess:
         found = {}
         for name in sorted(names):
             for base in dict.fromkeys((self._path, self._root.resolve())):
-                hit = _resolve(base, name)
-                if hit and _inside(hit[0], self._root):
+                hit = _resolve(base, name, self._root.resolve())
+                if hit:
                     path, bare = hit
                     found[name] = NamedFile(
                         self._rel(path),
@@ -87,36 +87,39 @@ class SourceAccess:
 
 
 def _inside(path: Path, root: Path) -> bool:
-    """A file a link leads to outside the repository is not a file in the repository."""
-    return path.resolve().is_relative_to(root.resolve())
+    """A path a link leads out of the repository is not in the repository."""
+    return path.resolve().is_relative_to(root)
 
 
-def _resolve(base: Path, name: str) -> tuple[Path, Path | None] | None:
+def _resolve(base: Path, name: str, root: Path) -> tuple[Path, Path | None] | None:
     """The file `name` names from `base`, and the first folder with no `__init__.py` it crossed.
 
     An import names a file when the walk, folder by folder (with or without `__init__.py`),
     reaches `name.py`, or a folder's `__init__.py`, at any segment; the deepest such file is the
     one it names. A folder is walked before a `name.py` beside it. A name that ends at a folder
     with no `__init__.py`, with no file reached on the way, names no file (T2-D43). Each segment
-    must match a folder entry in its own case, as Python's importer requires.
+    must match a folder entry in its own case, as Python's importer requires. An entry that a
+    link leads out of the repository is not in it, so the walk stops there.
     """
-    return _walk(base, name.split("."), None)
+    return _walk(base, name.split("."), None, root)
 
 
-def _walk(folder: Path, segments: list[str], bare: Path | None) -> tuple[Path, Path | None] | None:
+def _walk(
+    folder: Path, segments: list[str], bare: Path | None, root: Path
+) -> tuple[Path, Path | None] | None:
     segment, rest = segments[0], segments[1:]
     entries = _entries(folder)
     found = None
     sub = folder / segment
-    if segment in entries and _is(sub, Path.is_dir):
+    if segment in entries and _inside(sub, root) and _is(sub, Path.is_dir):
         init = sub / "__init__.py"
         has_init = "__init__.py" in _entries(sub) and _is(init, Path.is_file)
-        found = _walk(sub, rest, bare or (None if has_init else sub)) if rest else None
+        found = _walk(sub, rest, bare or (None if has_init else sub), root) if rest else None
         if found is None and has_init:
             found = init, bare
     module = folder / f"{segment}.py"
-    if found is None and f"{segment}.py" in entries and _is(module, Path.is_file):
-        found = module, bare
+    if found is None and f"{segment}.py" in entries and _inside(module, root):
+        found = (module, bare) if _is(module, Path.is_file) else None
     return found
 
 

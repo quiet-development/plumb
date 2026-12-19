@@ -99,8 +99,11 @@ def _escaping(
         for line, names in sorted(_absolute(f.tree)):
             if names[-1].split(".")[0] == root:
                 continue
-            hit = next((n for n in names if n in in_repo), None)
-            if hit and not _under(in_repo[hit].path, package_dir):
+            outside = (
+                n for n in names if n in in_repo and not _under(in_repo[n].path, package_dir)
+            )
+            hit = next(outside, None)
+            if hit:
                 yield Site(f.path, line, names[-1], in_repo[hit])
 
 
