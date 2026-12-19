@@ -92,17 +92,19 @@ def _built(layout: ServiceLayout, code: CodeGraph, name: str) -> LayoutService |
 def _modules(
     declaring: list[ServiceRow], layout: ServiceLayout, code: CodeGraph, declared: frozenset[str]
 ) -> Surface:
-    findings = []
+    findings, not_checked = [], []
     for row in declaring:
         built = _built(layout, code, row.service)
-        if isinstance(built, NotChecked):
-            entry = layout.service(row.service)
-            subject = entry.package if entry else ""
-            findings.append(Finding(SHORTFALL, row.service, subject, built.reason))
-        else:
+        if isinstance(built, LayoutService):
             findings.append(Finding(MATCH, row.service, built.package))
+        elif layout.service(row.service):
+            # T2-D47: declared before its package exists is a normal mid-map state; every
+            # surface and the import-direction check classify it once, as not checked.
+            not_checked.append(built)
+        else:
+            findings.append(Finding(SHORTFALL, row.service, "", built.reason))
     findings += _undeclared_packages(layout, code, declared)
-    return Surface(findings=tuple(findings), not_checked=())
+    return Surface(findings=tuple(findings), not_checked=tuple(not_checked))
 
 
 def _undeclared_packages(

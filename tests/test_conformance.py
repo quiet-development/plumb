@@ -125,13 +125,13 @@ def test_seeded_defects_are_reported_exactly(make_target: Target) -> None:
         ("call_edges", "surplus", "PricingEngine", "Clock"),
         ("call_edges", "shortfall", "OrderingManager", "OrderAccess"),
         ("operations", "surplus", "OrderingManager", "Ordering.cancel_an_order"),
-        ("modules", "shortfall", "ShippingAccess", "sandbox.access.shipping"),
         ("operations", "surplus", "OrderingManager", "Auditing.audit_an_order"),
     }
     assert _not_checked(record) == {
         ("operations", "Clock", NO_ROWS),
         ("operations", "ShippingAccess", NO_ROWS),
         ("call_edges", "ShippingAccess", "package sandbox.access.shipping not found"),
+        ("modules", "ShippingAccess", "package sandbox.access.shipping not found"),
     }
 
 

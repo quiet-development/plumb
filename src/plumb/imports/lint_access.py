@@ -1,0 +1,78 @@
+"""Reads an import-linter config and runs lint-imports on a copy of it. The copy is written to a
+temporary file; the target's config is never changed.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+from plumb.imports.contracts import LintRun
+from plumb.inputs.contracts import PlumbError
+
+
+class LintAccess:
+    def __init__(self, root: Path, python_path: str) -> None:
+        self._root = root
+        self._path = (root / python_path).resolve()
+
+    def read(self, config_file: str) -> dict:
+        path = self._root / config_file
+        try:
+            return tomllib.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise PlumbError(f"{config_file}: not found; run `plumb config`") from None
+        except tomllib.TOMLDecodeError as exc:
+            raise PlumbError(f"{config_file}: not TOML: {exc}") from None
+
+    def run(self, config: dict) -> LintRun:
+        lint_imports = _lint_imports()
+        with tempfile.TemporaryDirectory(prefix="plumb-check-") as folder:
+            path = Path(folder) / "importlinter.toml"
+            path.write_text(_toml(config), encoding="utf-8")
+            # PYTHONPATH puts the target first; COLUMNS stops the report wrapping long names.
+            env = {**os.environ, "PYTHONPATH": str(self._path), "COLUMNS": "200"}
+            result = subprocess.run(
+                [lint_imports, "--config", str(path), "--no-cache"],
+                cwd=self._root,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        return LintRun(result.returncode, result.stdout + result.stderr)
+
+
+def _lint_imports() -> str:
+    """The lint-imports of plumb's own environment: the version plumb pins (T2-D38 (d))."""
+    beside = Path(sys.executable).parent / "lint-imports"
+    found = str(beside) if beside.is_file() else shutil.which("lint-imports")
+    if not found:
+        raise PlumbError("lint-imports is not installed beside plumb")
+    return found
+
+
+def _toml(config: dict) -> str:
+    """The tables import-linter reads: `[tool.importlinter]` and its contracts. Values are
+    strings, booleans and lists of strings; a JSON string is a TOML basic string."""
+    settings = config["tool"]["importlinter"]
+    lines = ["[tool.importlinter]"]
+    lines += [f"{k} = {_value(v)}" for k, v in settings.items() if k != "contracts"]
+    for contract in settings.get("contracts", []):
+        lines += ["", "[[tool.importlinter.contracts]]"]
+        lines += [f"{k} = {_value(v)}" for k, v in contract.items()]
+    return "\n".join(lines) + "\n"
+
+
+def _value(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        return "[" + ", ".join(json.dumps(v) for v in value) + "]"
+    raise PlumbError(f"import-linter config: plumb can't copy the value {value!r}")

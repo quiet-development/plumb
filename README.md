@@ -9,13 +9,21 @@ layers (Client, Manager, Engine, ResourceAccess, Utility). Its design documents 
 | `plumb config` | — | by hand, after a design document or the service layout changes | writes `importlinter.composition.toml` and `importlinter.edges.toml` |
 | `plumb config --check` | the config check | every PR | a stale config (exit 1, with a diff) |
 | `plumb imports` | the import-direction check: its own rules, before the composition rules | every PR | an escaping or dynamic import (exit 1); a refusal for an unread file or an unplaced package (exit 2) |
-| `lint-imports --config importlinter.composition.toml` | the import-direction check: composition rules | every PR | imports the composition rules forbid |
-| `lint-imports --config importlinter.edges.toml` | the import-direction check: edge rules | every PR (advisory until calibrated) | imports the edge rules forbid |
+| `plumb check composition-rules` | the import-direction check: `plumb imports`, then lint-imports on the composition rules | every PR | what `plumb imports` reports, and imports the composition rules forbid (exit 1) |
+| `plumb check edge-rules` | the import-direction check: lint-imports on the edge rules | every PR (advisory until calibrated) | imports the edge rules forbid (exit 1) |
 | `plumb conformance <document>` | the conformance check | once per delivered map | a match, surplus or shortfall per finding, on three surfaces (exit 1 if any finding is not a match) |
 
-Exit codes for `plumb`: 0 ok; 1 a finding (a stale config, a forbidden import, or a conformance
-finding that is not a match); 2 a refusal: input the check can't evaluate, named in the message.
-A refusal is not a finding.
+Exit codes for `plumb`: 0 ok; 1 a finding (a stale config, a forbidden import, a broken
+contract, or a conformance finding that is not a match); 2 a refusal: input the check can't
+evaluate, named in the message. A refusal is not a finding, and neither is not checked.
+
+A service declared in a cleared document before its package exists is a normal state partway
+through a map (T2-D47). `plumb config` still writes its contracts, so the config doesn't change
+when the package lands. `plumb check` skips a contract whose protected module is not in the
+import graph and prints it as "not checked (not a finding)"; it drops a declared importer that is
+not built yet, which imports nothing. Conformance reports the service as Not checked on every
+surface and exits 0 if nothing else is found. The skip is safe because of the unplaced-package
+refusal: a package built under a name the layout doesn't give is refused, not skipped.
 
 A target pins one plumb commit, named by its tag, and that commit locks every dependency that can
 change a verdict: `import-linter`, `grimp` and `griffelib` are pinned with `==` to the versions in
@@ -47,16 +55,22 @@ rules, old guidance text included, until the document is cleared again.
 From `v0.4.0`, a service package inside another service package or inside an exemption package is
 a refusal (exit 2) in both `plumb` checks, and a Client no longer appears under Not checked
 in the conformance report. The generated text does not change.
-From `v0.5.0`, `composition-rules` runs `plumb imports` before `lint-imports` (see below): a tree
+From `v0.5.0`, the Action runs `plumb check`, and `composition-rules` runs `plumb imports` before
+`lint-imports` (see below); call `plumb check`, not raw `lint-imports`, outside the Action too. A
+contract whose protected package is not built yet is not checked (not a finding), and conformance
+reports such a service as Not checked, not as a modules shortfall. A tree
 with an unread file or an unplaced package is refused (exit 2), and an escaping or dynamic import
 fails the check (exit 1). `plumb imports` reads the root package only in the `python-path`
 folder: a target with its root package at the repo root sets `python-path: "."`, or the step
 refuses. The dependencies are pinned exactly; Python's own version is not. The generated text does not
 change; the conformance report's reason for an unplaced package now starts "unplaced package".
 
-Azure Pipelines: `ci/azure/plumb.yml`, a step template (untested; no Azure target yet).
+Azure Pipelines: `ci/azure/plumb.yml`, a step template (untested; no Azure target yet). Set its
+`version` to the full commit SHA with the tag as a comment: `version: <SHA> # v0.5.0` (T2-D46).
 
-Anywhere else: `uvx --from git+https://github.com/quiet-development/plumb@v0.5.0 plumb config --check`.
+Anywhere else: `uvx --from git+https://github.com/quiet-development/plumb@<SHA> plumb check
+composition-rules` (or `edge-rules`, or `plumb config --check`), with `<SHA>` the full commit SHA
+of the tag you pin.
 
 ## The import-direction step's own rules
 
@@ -159,7 +173,7 @@ the record and the Markdown is rendered from it. Per surface, the record has `fi
 
 | Surface | Match | Surplus | Shortfall |
 |---|---|---|---|
-| Modules | a declaring row whose package exists | a service package that no cleared or revising document declares; any other package under a layer package that is not an exemption or a grouping package | a declaring row with no package, or no layout entry |
+| Modules | a declaring row whose package exists | a service package that no cleared or revising document declares; any other package under a layer package that is not an exemption or a grouping package | a declaring row with no layout entry |
 | Call edges | B is in A's `Calls` and A's code imports B | A's code imports B; B is not in A's `Calls` | B is in A's `Calls`; A's code doesn't import B, or B has no layout entry |
 | Operations | a Contracts row whose method has the declared name, Input and Output | a public method on a bound Protocol that no row declares; any public method of an unbound Protocol in the contract module | a Contracts row with no method of that name, or one whose types differ |
 
@@ -200,7 +214,7 @@ the record and the Markdown is rendered from it. Per surface, the record has `fi
   from an operation the document forgot.
 - **Not checked** is a record with its reason, never a finding and never a match: a service in
   the operations surface's population with no Contracts rows to compare; a declaring service whose
-  package is not found (its modules finding is the shortfall), or that only one of the document and
+  package is not found, on every surface (T2-D47), or that only one of the document and
   the layout makes a Client (`plumb config` fails on that).
 - **Input errors (exit 2):** the document is not cleared; an operation name is not lowercase
   words separated by single spaces, or is not unique in its service; a declared contract has no

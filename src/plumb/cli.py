@@ -1,8 +1,9 @@
 """The `plumb` command.
 
 Exit codes: 0 ok; 1 a finding: a stale config (`config --check`), a forbidden import
-(`imports`), or a finding that is not a match (`conformance`); 2 a refusal: input the check
-can't evaluate (T2-D39).
+(`imports`), a broken contract (`check`), or a finding that is not a match (`conformance`);
+2 a refusal: input the check can't evaluate (T2-D39). A contract or service that is not
+checked is not a finding (T2-D47).
 """
 
 import argparse
@@ -11,9 +12,14 @@ from pathlib import Path
 
 from plumb.config.manager import ConfigManager
 from plumb.conformance.manager import ConformanceManager
-from plumb.imports.contracts import ImportsReport, Site
+from plumb.imports.contracts import ImportsReport, RulesReport, Site
 from plumb.imports.manager import ImportsManager
 from plumb.inputs.contracts import PlumbError
+
+RULES = {
+    "composition-rules": "importlinter.composition.toml",
+    "edge-rules": "importlinter.edges.toml",
+}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -36,7 +42,19 @@ def main(argv: list[str] | None = None) -> int:
     imports.add_argument(
         "--python-path", default="src", help="the root package's folder, relative to --root"
     )
+    check = commands.add_parser(
+        "check",
+        help="the import-direction check: lint-imports on the composition or edge rules; "
+        "composition-rules runs `plumb imports` first",
+    )
+    check.add_argument("rules", choices=sorted(RULES), help="which rules")
+    check.add_argument("--root", type=Path, default=Path.cwd(), help="target repo root")
+    check.add_argument(
+        "--python-path", default="src", help="the root package's folder, relative to --root"
+    )
     args = parser.parse_args(argv)
+    if args.command == "check":
+        return _check(args.root.resolve(), args.python_path, args.rules)
     if args.command == "imports":
         return _imports(args.root.resolve(), args.python_path)
     if args.command == "conformance":
@@ -73,6 +91,33 @@ def _imports(root: Path, python_path: str) -> int:
     for line in _imports_lines(report):
         print(f"plumb imports: {line}")
     return 2 if report.refused else 0 if report.ok else 1
+
+
+def _check(root: Path, python_path: str, rules: str) -> int:
+    """A refusal (exit 2) from `plumb imports` stops before lint-imports, which can't evaluate
+    the tree. A finding (exit 1) lets lint-imports run, so one run shows both causes."""
+    step = 0
+    if rules == "composition-rules":
+        step = _imports(root, python_path)
+        if step == 2:
+            return 2
+    try:
+        report = ImportsManager(root, python_path).lint(RULES[rules])
+    except PlumbError as exc:
+        print(f"plumb: {exc}", file=sys.stderr)
+        return 2
+    print(report.lint.output, end="")
+    for line in _check_lines(report):
+        print(f"plumb check: {line}")
+    return 1 if report.lint.code else step
+
+
+def _check_lines(report: RulesReport) -> list[str]:
+    return [
+        f"not checked (not a finding): {s.contract}: {s.module} is not in the import graph; "
+        "its contract applies once the package is built"
+        for s in report.not_checked
+    ]
 
 
 def _imports_lines(report: ImportsReport) -> list[str]:

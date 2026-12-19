@@ -52,3 +52,25 @@ class ImportsReport:
     @property
     def ok(self) -> bool:
         return not (self.refused or self.escaping_imports or self.dynamic_imports)
+
+
+@dataclass(frozen=True, slots=True)
+class LintRun:
+    code: int
+    output: str
+
+
+@dataclass(frozen=True, slots=True)
+class Skipped:
+    """A contract whose protected module is absent: not checked, not a finding (T2-D47)."""
+
+    contract: str  # its id
+    module: str  # the absent protected module
+
+
+@dataclass(frozen=True, slots=True)
+class RulesReport:
+    """`plumb check`'s lint-imports run on the composition or edge rules."""
+
+    not_checked: tuple[Skipped, ...]
+    lint: LintRun

@@ -8,7 +8,7 @@ escaping import and a dynamic import are forbidden imports, which no exemption a
 import ast
 from collections.abc import Iterable, Iterator
 
-from plumb.imports.contracts import ImportsReport, NamedFile, Site, Source, SourceFile
+from plumb.imports.contracts import ImportsReport, NamedFile, Site, Skipped, Source, SourceFile
 from plumb.inputs.contracts import ServiceLayout, place_packages
 
 # The named forms of a dynamic import (Juval Q2, 3: `getattr(importlib, name)` gets past them).
@@ -46,6 +46,35 @@ class ImportRulesEngine:
             escaping_imports=tuple(_escaping(source.files, root, in_repo)),
             dynamic_imports=tuple(s for f in source.files for s in _dynamic(f)),
         )
+
+    def runnable(self, config: dict, modules: frozenset[str]) -> tuple[dict, tuple[Skipped, ...]]:
+        """The config lint-imports can evaluate on this tree (T2-D47).
+
+        A protected contract whose protected module is absent is skipped: nothing can import a
+        module that doesn't exist, so the contract holds trivially and is reported as not
+        checked. An absent allowed importer is dropped: it imports nothing, so no verdict changes.
+        Every other contract is kept as written.
+        """
+        settings = config.get("tool", {}).get("importlinter", {})
+        kept, skipped = [], []
+        for contract in settings.get("contracts", []):
+            if contract.get("type") == "protected":
+                absent = [m for m in contract.get("protected_modules", []) if _absent(m, modules)]
+                if absent:
+                    skipped.append(Skipped(contract.get("id", contract.get("name", "")), absent[0]))
+                    continue
+                contract = {
+                    **contract,
+                    "allowed_importers": [
+                        m for m in contract.get("allowed_importers", []) if not _absent(m, modules)
+                    ],
+                }
+            kept.append(contract)
+        return {"tool": {"importlinter": {**settings, "contracts": kept}}}, tuple(skipped)
+
+
+def _absent(module: str, modules: frozenset[str]) -> bool:
+    return "*" not in module and module not in modules
 
 
 def _absolute(tree: ast.Module) -> Iterator[tuple[int, tuple[str, ...]]]:
