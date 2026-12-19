@@ -43,7 +43,7 @@ class ImportRulesEngine:
                 f.path for f in source.files if f.module not in source.graph_modules
             ),
             unplaced_packages=place_packages(layout, source.graph_modules).unplaced,
-            escaping_imports=tuple(_escaping(source.files, root, in_repo)),
+            escaping_imports=tuple(_escaping(source.files, root, source.package_dir, in_repo)),
             dynamic_imports=tuple(s for f in source.files for s in _dynamic(f)),
         )
 
@@ -88,15 +88,19 @@ def _absolute(tree: ast.Module) -> Iterator[tuple[int, tuple[str, ...]]]:
             yield node.lineno, (*members, node.module)
 
 
+def _under(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(f"{folder}/")
+
+
 def _escaping(
-    files: Iterable[SourceFile], root: str, in_repo: dict[str, NamedFile]
+    files: Iterable[SourceFile], root: str, package_dir: str, in_repo: dict[str, NamedFile]
 ) -> Iterator[Site]:
     for f in files:
         for line, names in sorted(_absolute(f.tree)):
             if names[-1].split(".")[0] == root:
                 continue
             hit = next((n for n in names if n in in_repo), None)
-            if hit:
+            if hit and not _under(in_repo[hit].path, package_dir):
                 yield Site(f.path, line, names[-1], in_repo[hit])
 
 

@@ -89,7 +89,9 @@ is the service layout's `root_package`, in the `python-path` folder.
   `__init__.py`), names a file in the repository outside that package, whatever Python would load
   at run time. A name that ends at a folder with no `__init__.py` names no file and is not one.
   An import names a file when the walk reaches `name.py`, or a folder's `__init__.py`, at any
-  segment. For `from a.b import c`, plumb tries `a.b.c`, then `a.b`. A standard-library name gets
+  segment. For `from a.b import c`, plumb tries `a.b.c`, then `a.b`. The walk matches each
+  segment in its own case, walks a folder before a `name.py` beside it, and doesn't follow a link
+  out of the repository; a file inside the target's package is not outside it. A standard-library name gets
   no exception, and an installed package of the same name is not an exemption: plumb reads only
   the repository tree. The message names the file; when the walk crossed a folder with no
   `__init__.py`, it says to rename that folder or fix the import. Adding `__init__.py` does not

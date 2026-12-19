@@ -6,6 +6,7 @@ reports an escaping or dynamic import as a forbidden import (exit 1).
 """
 
 import inspect
+import os
 import re
 import shutil
 import subprocess
@@ -349,3 +350,80 @@ def test_no_code_path_reads_installed_package_metadata() -> None:
         text = inspect.getsource(module)
         for forbidden in ("importlib.metadata", "find_spec", "site-packages", "pkgutil"):
             assert forbidden not in text, (module.__name__, forbidden)
+
+
+# The first review of the T2-D43 walk (4e7aa4d): each case below failed on that commit.
+
+
+def test_a_name_that_reaches_the_package_itself_is_not_escaping(make_target, capsys) -> None:
+    """From the repo root the walk crosses `src/` and lands inside the target's package."""
+    root = make_target()
+    _apply(root, {ENGINE: "from src.sandbox.access.orders import access\n"})
+    code, out = _step(root, capsys)
+    assert code == 0, out
+
+
+def test_a_folder_linked_from_outside_the_repo_names_no_file(
+    make_target, tmp_path: Path, capsys
+) -> None:
+    outside = tmp_path / "common" / "shared"
+    outside.mkdir(parents=True)
+    (outside / "util.py").write_text("X = 1\n")
+    root = make_target()
+    (root / "shared").symlink_to(outside, target_is_directory=True)
+    _apply(root, {ENGINE: "from shared import util\n"})
+    code, out = _step(root, capsys)
+    assert code == 0, out
+
+
+def test_a_name_matches_a_folder_only_in_its_own_case(make_target, capsys) -> None:
+    """Python's importer checks case; a case-insensitive file system must not change the verdict."""
+    root = make_target()
+    _apply(root, {"Platform/aws.py": "x = 1\n", ENGINE: "from platform.aws import x\n"})
+    code, out = _step(root, capsys)
+    assert code == 0, out
+
+
+def test_a_folder_is_walked_before_a_module_of_the_same_name(make_target, capsys) -> None:
+    root = make_target()
+    _apply(
+        root,
+        {
+            "tools.py": "X = 1\n",
+            "tools/__init__.py": "",
+            "tools/db.py": "x = 1\n",
+            ENGINE: "from tools.db import x\n",
+        },
+    )
+    code, out = _step(root, capsys)
+    assert code == FINDING, out
+    assert "names `tools/db.py`" in out, out
+
+
+def test_a_name_that_reaches_an_init_on_the_way_names_it(make_target, capsys) -> None:
+    """T2-D43: a folder's `__init__.py` at any segment; the import loads it."""
+    root = make_target()
+    _apply(
+        root,
+        {
+            "alembic/__init__.py": "",
+            "alembic/versions/0001_first.py": "X = 1\n",
+            ENGINE: "import alembic.versions\n",
+        },
+    )
+    code, out = _step(root, capsys)
+    assert code == FINDING, out
+    assert "names `alembic/__init__.py`" in out, out
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_folder_plumb_cannot_read_is_a_refusal(make_target, capsys) -> None:
+    root = make_target()
+    _apply(root, {"data/loader.py": "X = 1\n", ENGINE: "from data import loader\n"})
+    (root / "data").chmod(0)
+    try:
+        code, out = _step(root, capsys)
+    finally:
+        (root / "data").chmod(0o755)
+    assert code == REFUSAL, out
+    assert "data" in out and "can't read" in out, out
