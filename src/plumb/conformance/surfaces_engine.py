@@ -74,7 +74,7 @@ class SurfacesEngine:
             map=document.map,
             surfaces={
                 MODULES: _modules(declaring, layout, code, declared),
-                CALL_EDGES: _call_edges(declaring, layout, code),
+                CALL_EDGES: _call_edges(declaring, layout, code, declared),
                 OPERATIONS: _operations(document, in_force, layout, code, contract_modules),
             },
         )
@@ -129,7 +129,9 @@ def _within(module: str, package: str) -> bool:
     return module == package or module.startswith(package + ".")
 
 
-def _call_edges(declaring: list[ServiceRow], layout: ServiceLayout, code: CodeGraph) -> Surface:
+def _call_edges(
+    declaring: list[ServiceRow], layout: ServiceLayout, code: CodeGraph, declared: frozenset[str]
+) -> Surface:
     findings, not_checked = [], []
     for row in declaring:
         built = _built(layout, code, row.service)
@@ -151,7 +153,9 @@ def _call_edges(declaring: list[ServiceRow], layout: ServiceLayout, code: CodeGr
             elif layout.service(callee) is None:
                 reason = f"no [services.{callee}] in {LAYOUT_FILE}"
                 findings.append(Finding(SHORTFALL, row.service, callee, reason))
-            elif isinstance(absent := _built(layout, code, callee), NotChecked):
+            elif callee in declared and isinstance(
+                absent := _built(layout, code, callee), NotChecked
+            ):
                 # T2-D47: the callee is declared and not built yet; one classification.
                 not_checked.append(NotChecked(row.service, f"calls {callee}: {absent.reason}"))
             else:

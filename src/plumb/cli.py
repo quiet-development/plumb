@@ -84,7 +84,7 @@ def _config(root: Path, check: bool) -> int:
 
 def _imports(root: Path, python_path: str, refusals_only: bool = False) -> int:
     try:
-        report = ImportsManager(root, python_path).check()
+        report = ImportsManager(root, python_path).check(findings=not refusals_only)
     except PlumbError as exc:
         print(f"plumb: {exc}", file=sys.stderr)
         return 2

@@ -49,38 +49,47 @@ class ImportRulesEngine:
 
     def runnable(
         self, config: dict, layout: ServiceLayout, modules: frozenset[str]
-    ) -> tuple[dict, tuple[Skipped, ...]]:
-        """The config lint-imports can evaluate on this tree (T2-D47).
+    ) -> tuple[dict, tuple[Skipped, ...], tuple[str, ...]]:
+        """The config lint-imports can evaluate on this tree (T2-D47), the contracts not checked,
+        and the modules it can't evaluate (a refusal).
 
-        Only a layout service package that is not built counts as absent: a service declared
-        before its package exists. A protected contract whose protected modules are all in such
-        a package is skipped: nothing can import a module that doesn't exist, so the contract
-        holds trivially and is reported as not checked. An allowed importer in such a package
-        is dropped: it imports nothing, so no verdict changes. Any other module missing from the
-        graph (a misnamed contract module) stays, and lint-imports stops on it.
+        lint-imports gets only modules in the graph. A missing allowed importer is dropped: it
+        imports nothing, so no verdict changes. A missing protected module in a layout service
+        package that is not built (a service declared before its package exists) is dropped,
+        and a contract left with none is not checked: nothing can import a module that doesn't
+        exist. Any other missing module, such as a misnamed contract module, is returned as
+        input the check can't evaluate.
         """
         unbuilt = [s.package for s in layout.services if s.package not in modules]
-
-        def _absent(module: str) -> bool:
-            return any(_under_module(module, p) for p in unbuilt)
-
         settings = config.get("tool", {}).get("importlinter", {})
-        kept, skipped = [], []
+        kept, skipped, missing = [], [], []
+
+        def present(names: list[str]) -> list[str]:
+            return [m for m in names if "*" in m or m in modules]
+
         for contract in settings.get("contracts", []):
-            if contract.get("type") == "protected":
-                protected = contract.get("protected_modules", [])
-                absent = [m for m in protected if _absent(m)]
-                if absent and len(absent) == len(protected):
-                    skipped.append(Skipped(contract.get("id", contract.get("name", "")), absent[0]))
+            contract = dict(contract)
+            if "allowed_importers" in contract:
+                contract["allowed_importers"] = present(contract["allowed_importers"])
+            if "protected_modules" in contract:
+                protected = contract["protected_modules"]
+                unbuilt_here = [m for m in protected if _in_any(m, unbuilt)]
+                found = present(protected)
+                missing += [m for m in protected if m not in found and m not in unbuilt_here]
+                contract["protected_modules"] = [m for m in protected if m not in unbuilt_here]
+                if unbuilt_here and not contract["protected_modules"]:
+                    skipped.append(Skipped(contract.get("id", ""), unbuilt_here[0]))
                     continue
-                contract = {
-                    **contract,
-                    "allowed_importers": [
-                        m for m in contract.get("allowed_importers", []) if not _absent(m)
-                    ],
-                }
+            for field in ("source_modules", "forbidden_modules", "modules", "containers"):
+                names = contract.get(field, [])
+                missing += [m for m in names if m not in present(names)]
             kept.append(contract)
-        return {"tool": {"importlinter": {**settings, "contracts": kept}}}, tuple(skipped)
+        runnable = {"tool": {"importlinter": {**settings, "contracts": kept}}}
+        return runnable, tuple(skipped), tuple(dict.fromkeys(missing))
+
+
+def _in_any(module: str, packages: list[str]) -> bool:
+    return any(_under_module(module, p) for p in packages)
 
 
 def _under_module(module: str, package: str) -> bool:

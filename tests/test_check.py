@@ -195,8 +195,8 @@ def test_a_built_service_s_missing_contract_module_is_not_skipped(make_target, c
     )
     assert main(["config", "--root", str(root)]) == 0
     code, out = _check(root, "edge-rules", capsys)
-    assert code != 0, out
-    assert "not checked" not in out, out
+    assert code == 2, out
+    assert "sandbox.engines.pricing.contracts" in out and "not checked" not in out, out
 
 
 def test_edge_rules_refuse_a_package_built_under_another_name(
@@ -244,3 +244,68 @@ def test_an_edge_to_a_callee_not_built_is_not_checked(
     assert code == 0, out
     edges = json.loads(record_path.read_text())["surfaces"]["call_edges"]
     assert any("RefundsEngine" in n["reason"] for n in edges["not_checked"]), out
+
+
+# The review of c5f8b6c: the rule, not the cases. lint-imports gets only modules in the graph.
+
+
+def test_an_unbuilt_exemption_importer_is_dropped(make_target, capsys) -> None:
+    root = make_target()
+    layout = root / "service-layout.toml"
+    layout.write_text(
+        layout.read_text()
+        + '\n[exemptions.Shared]\npackage = "sandbox.utilities.shared"\nreason = "x"\n',
+        encoding="utf-8",
+    )
+    assert main(["config", "--root", str(root)]) == 0
+    assert "sandbox.utilities.shared" in (root / EDGES).read_text()
+    code, out = _check(root, "edge-rules", capsys)
+    assert code == 0, out
+
+
+def test_a_partly_unbuilt_protected_list_keeps_the_built_module(
+    declared_not_built: Path, capsys
+) -> None:
+    from plumb.imports.rules_engine import ImportRulesEngine
+    from plumb.inputs.service_layout_access import ServiceLayoutAccess
+
+    layout = ServiceLayoutAccess(declared_not_built).read()
+    contract = {
+        "id": "both",
+        "type": "protected",
+        "protected_modules": ["sandbox.engines.pricing", "sandbox.engines.refunds"],
+        "allowed_importers": ["sandbox.composition"],
+    }
+    config = {"tool": {"importlinter": {"root_package": "sandbox", "contracts": [contract]}}}
+    runnable, skipped, missing = ImportRulesEngine().runnable(
+        config, layout, frozenset({"sandbox", "sandbox.engines.pricing", "sandbox.composition"})
+    )
+    kept = runnable["tool"]["importlinter"]["contracts"]
+    assert kept[0]["protected_modules"] == ["sandbox.engines.pricing"]
+    assert not skipped and not missing
+
+
+def test_an_edge_to_an_undeclared_unbuilt_callee_stays_a_shortfall(
+    make_target, tmp_path: Path, capsys
+) -> None:
+    root = make_target()
+    layout = root / "service-layout.toml"
+    layout.write_text(layout.read_text() + REFUNDS, encoding="utf-8")
+    doc = root / "docs/design/skeleton.md"
+    doc.write_text(
+        doc.read_text()
+        .replace(
+            "| I7 | PricingEngine, OrderAccess, Clock |",
+            "| I7 | PricingEngine, OrderAccess, Clock, RefundsEngine |",
+        )
+        .replace(
+            "| Console | Client | the console's prompts | I9 | OrderingManager |\n",
+            "| Console | Client | the console's prompts | I9 | OrderingManager |\n"
+            "| RefundsEngine | Engine | | | |\n",
+        ),
+        encoding="utf-8",
+    )
+    argv = ["conformance", "docs/design/skeleton.md", "--root", str(root)]
+    code, out = _run(argv, capsys)
+    assert code == 1, out
+    assert "RefundsEngine" in out and "shortfall" in out
