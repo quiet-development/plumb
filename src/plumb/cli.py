@@ -82,12 +82,19 @@ def _config(root: Path, check: bool) -> int:
     return 1
 
 
-def _imports(root: Path, python_path: str) -> int:
+def _imports(root: Path, python_path: str, refusals_only: bool = False) -> int:
     try:
         report = ImportsManager(root, python_path).check()
     except PlumbError as exc:
         print(f"plumb: {exc}", file=sys.stderr)
         return 2
+    if refusals_only:
+        if report.refused:
+            report = ImportsReport(
+                report.package_dir, report.unread_files, report.unplaced_packages, (), ()
+            )
+        else:
+            return 0
     for line in _imports_lines(report):
         print(f"plumb imports: {line}")
     return 2 if report.refused else 0 if report.ok else 1
@@ -96,11 +103,11 @@ def _imports(root: Path, python_path: str) -> int:
 def _check(root: Path, python_path: str, rules: str) -> int:
     """A refusal (exit 2) from `plumb imports` stops before lint-imports, which can't evaluate
     the tree. A finding (exit 1) lets lint-imports run, so one run shows both causes."""
-    step = 0
-    if rules == "composition-rules":
-        step = _imports(root, python_path)
-        if step == 2:
-            return 2
+    # Both rules run the refusals, which make the skip of an unbuilt package safe (T2-D36 (2));
+    # only composition-rules reports the forbidden imports, so each finding has one job.
+    step = _imports(root, python_path, refusals_only=rules == "edge-rules")
+    if step == 2:
+        return 2
     try:
         report = ImportsManager(root, python_path).lint(RULES[rules])
     except PlumbError as exc:

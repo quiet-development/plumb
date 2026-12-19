@@ -177,3 +177,70 @@ def test_conformance_exits_0_when_its_only_output_is_not_checked(
     for surface in record["surfaces"].values():
         assert all(f["finding"] == "match" for f in surface["findings"]), out
     assert {n["service"] for n in record["surfaces"]["modules"]["not_checked"]} == {"RefundsEngine"}
+
+
+# The review of 67a5ace.
+
+
+def test_a_built_service_s_missing_contract_module_is_not_skipped(make_target, capsys) -> None:
+    """Only a layout service package that is not built is skipped; a misnamed module is not."""
+    root = make_target()
+    layout = root / "service-layout.toml"
+    layout.write_text(
+        layout.read_text().replace(
+            'contract = "sandbox.engines.pricing.contract"',
+            'contract = "sandbox.engines.pricing.contracts"',
+        ),
+        encoding="utf-8",
+    )
+    assert main(["config", "--root", str(root)]) == 0
+    code, out = _check(root, "edge-rules", capsys)
+    assert code != 0, out
+    assert "not checked" not in out, out
+
+
+def test_edge_rules_refuse_a_package_built_under_another_name(
+    declared_not_built: Path, capsys
+) -> None:
+    package = declared_not_built / "src/sandbox/engines/refund"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    code, out = _check(declared_not_built, "edge-rules", capsys)
+    assert code == 2, out
+    assert "unplaced package sandbox.engines.refund" in out
+    assert "Contracts:" not in out
+
+
+def test_edge_rules_print_no_import_finding(make_target, capsys) -> None:
+    """The edge-rules job reports the edge rules only; composition-rules reports the findings."""
+    root = make_target()
+    engine = root / "src/sandbox/engines/pricing/engine.py"
+    engine.write_text(engine.read_text() + "__import__('os')\n")
+    code, out = _check(root, "edge-rules", capsys)
+    assert code == 0, out
+    assert "dynamic import" not in out
+
+
+def test_an_edge_to_a_callee_not_built_is_not_checked(
+    declared_not_built: Path, tmp_path: Path, capsys
+) -> None:
+    doc = declared_not_built / "docs/design/skeleton.md"
+    doc.write_text(
+        doc.read_text()
+        .replace(
+            "| I7 | PricingEngine, OrderAccess, Clock |",
+            "| I7 | PricingEngine, OrderAccess, Clock, RefundsEngine |",
+        )
+        .replace(
+            "| Console | Client | the console's prompts | I9 | OrderingManager |\n",
+            "| Console | Client | the console's prompts | I9 | OrderingManager |\n"
+            "| RefundsEngine | Engine | | | |\n",
+        ),
+        encoding="utf-8",
+    )
+    record_path = tmp_path / "skeleton.json"
+    argv = ["conformance", "docs/design/skeleton.md", "--root", str(declared_not_built)]
+    code, out = _run([*argv, "--json", str(record_path)], capsys)
+    assert code == 0, out
+    edges = json.loads(record_path.read_text())["surfaces"]["call_edges"]
+    assert any("RefundsEngine" in n["reason"] for n in edges["not_checked"]), out

@@ -27,5 +27,7 @@ class ImportsManager:
         """`plumb check`: lint-imports on one config, skipping what the tree can't have (T2-D47)."""
         layout = self._layout.read()
         source = self._source.read(layout.root_package)
-        config, skipped = self._rules.runnable(self._lint.read(config_file), source.graph_modules)
+        config, skipped = self._rules.runnable(
+            self._lint.read(config_file), layout, source.graph_modules
+        )
         return RulesReport(skipped, self._lint.run(config))

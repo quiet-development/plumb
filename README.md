@@ -19,11 +19,14 @@ evaluate, named in the message. A refusal is not a finding, and neither is not c
 
 A service declared in a cleared document before its package exists is a normal state partway
 through a map (T2-D47). `plumb config` still writes its contracts, so the config doesn't change
-when the package lands. `plumb check` skips a contract whose protected module is not in the
-import graph and prints it as "not checked (not a finding)"; it drops a declared importer that is
-not built yet, which imports nothing. Conformance reports the service as Not checked on every
-surface and exits 0 if nothing else is found. The skip is safe because of the unplaced-package
-refusal: a package built under a name the layout doesn't give is refused, not skipped.
+when the package lands. `plumb check` skips a contract whose protected modules are all in a
+layout service package that is not in the import graph, and prints it as "not checked (not a
+finding)"; it drops a declared importer in such a package, which imports nothing. Any other
+missing module (a misnamed contract module) is not skipped: lint-imports stops on it.
+Conformance reports the service, and an edge to it, as Not checked and exits 0 if nothing else is
+found. The skip is safe because of the refusals, which both rules run first: a package built
+under a name the layout doesn't give is refused, not skipped. Only `composition-rules` reports
+escaping and dynamic imports.
 
 A target pins one plumb commit, named by its tag, and that commit locks every dependency that can
 change a verdict: `import-linter`, `grimp` and `griffelib` are pinned with `==` to the versions in

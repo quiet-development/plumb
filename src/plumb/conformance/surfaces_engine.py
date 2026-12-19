@@ -151,6 +151,9 @@ def _call_edges(declaring: list[ServiceRow], layout: ServiceLayout, code: CodeGr
             elif layout.service(callee) is None:
                 reason = f"no [services.{callee}] in {LAYOUT_FILE}"
                 findings.append(Finding(SHORTFALL, row.service, callee, reason))
+            elif isinstance(absent := _built(layout, code, callee), NotChecked):
+                # T2-D47: the callee is declared and not built yet; one classification.
+                not_checked.append(NotChecked(row.service, f"calls {callee}: {absent.reason}"))
             else:
                 reason = "in Calls; the code doesn't import it"
                 findings.append(Finding(SHORTFALL, row.service, callee, reason))

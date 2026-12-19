@@ -47,34 +47,44 @@ class ImportRulesEngine:
             dynamic_imports=tuple(s for f in source.files for s in _dynamic(f)),
         )
 
-    def runnable(self, config: dict, modules: frozenset[str]) -> tuple[dict, tuple[Skipped, ...]]:
+    def runnable(
+        self, config: dict, layout: ServiceLayout, modules: frozenset[str]
+    ) -> tuple[dict, tuple[Skipped, ...]]:
         """The config lint-imports can evaluate on this tree (T2-D47).
 
-        A protected contract whose protected module is absent is skipped: nothing can import a
-        module that doesn't exist, so the contract holds trivially and is reported as not
-        checked. An absent allowed importer is dropped: it imports nothing, so no verdict changes.
-        Every other contract is kept as written.
+        Only a layout service package that is not built counts as absent: a service declared
+        before its package exists. A protected contract whose protected modules are all in such
+        a package is skipped: nothing can import a module that doesn't exist, so the contract
+        holds trivially and is reported as not checked. An allowed importer in such a package
+        is dropped: it imports nothing, so no verdict changes. Any other module missing from the
+        graph (a misnamed contract module) stays, and lint-imports stops on it.
         """
+        unbuilt = [s.package for s in layout.services if s.package not in modules]
+
+        def _absent(module: str) -> bool:
+            return any(_under_module(module, p) for p in unbuilt)
+
         settings = config.get("tool", {}).get("importlinter", {})
         kept, skipped = [], []
         for contract in settings.get("contracts", []):
             if contract.get("type") == "protected":
-                absent = [m for m in contract.get("protected_modules", []) if _absent(m, modules)]
-                if absent:
+                protected = contract.get("protected_modules", [])
+                absent = [m for m in protected if _absent(m)]
+                if absent and len(absent) == len(protected):
                     skipped.append(Skipped(contract.get("id", contract.get("name", "")), absent[0]))
                     continue
                 contract = {
                     **contract,
                     "allowed_importers": [
-                        m for m in contract.get("allowed_importers", []) if not _absent(m, modules)
+                        m for m in contract.get("allowed_importers", []) if not _absent(m)
                     ],
                 }
             kept.append(contract)
         return {"tool": {"importlinter": {**settings, "contracts": kept}}}, tuple(skipped)
 
 
-def _absent(module: str, modules: frozenset[str]) -> bool:
-    return "*" not in module and module not in modules
+def _under_module(module: str, package: str) -> bool:
+    return module == package or module.startswith(f"{package}.")
 
 
 def _absolute(tree: ast.Module) -> Iterator[tuple[int, tuple[str, ...]]]:
