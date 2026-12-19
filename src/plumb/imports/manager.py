@@ -18,5 +18,5 @@ class ImportsManager:
         """`plumb imports`: run in the import-direction step, before lint-imports."""
         layout = self._layout.read()
         source = self._source.read(layout.root_package)
-        in_repo = self._source.in_repo(self._rules.imported_names(source))
+        in_repo = self._source.in_repo(self._rules.candidate_names(source))
         return self._rules.report(layout, source, in_repo)

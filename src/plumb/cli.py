@@ -11,7 +11,7 @@ from pathlib import Path
 
 from plumb.config.manager import ConfigManager
 from plumb.conformance.manager import ConformanceManager
-from plumb.imports.contracts import ImportsReport
+from plumb.imports.contracts import ImportsReport, Site
 from plumb.imports.manager import ImportsManager
 from plumb.inputs.contracts import PlumbError
 
@@ -91,17 +91,31 @@ def _imports_lines(report: ImportsReport) -> list[str]:
         "or grouping package. Add its service's entry, or move the code into a placed package"
         for package in report.unplaced_packages
     ]
-    lines += [
-        f"escaping import of {s.name} at {s.path}:{s.line}: it resolves to {s.resolves_to}, "
-        "outside the root package (a forbidden import; no exemption allows it)"
-        for s in report.escaping_imports
-    ]
+    lines += [_escaping_line(report.package_dir, s) for s in report.escaping_imports]
     lines += [
         f"dynamic import ({s.name}) at {s.path}:{s.line}: use an import statement "
         "(a forbidden import; no exemption allows it)"
         for s in report.dynamic_imports
     ]
     return lines
+
+
+def _escaping_line(package_dir: str, site: Site) -> str:
+    """Eric (2026-12-18, section 4): one shape for every escaping import; the remedy line only
+    when the walk crossed a folder with no `__init__.py`, and never "add `__init__.py`"."""
+    named = site.names
+    assert named is not None
+    line = (
+        f"escaping import: `{site.path}:{site.line}` `{site.name}` names `{named.path}`, "
+        f"outside `{package_dir}/` (a forbidden import; no exemption allows it)."
+    )
+    if named.bare_folder:
+        line += (
+            f" If `{named.bare_name}` is meant to name an installed package, rename the "
+            f"repository folder `{named.bare_folder}/`; otherwise the import is the defect. "
+            "Adding `__init__.py` does not fix this."
+        )
+    return line
 
 
 def _conformance(root: Path, document: str, json_path: Path | None) -> int:

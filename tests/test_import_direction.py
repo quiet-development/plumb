@@ -6,6 +6,8 @@ reports an escaping or dynamic import as a forbidden import (exit 1).
 """
 
 import inspect
+import re
+import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -160,7 +162,7 @@ def test_a_refusal_also_prints_the_findings(make_target, capsys) -> None:
 
 @pytest.mark.parametrize("name", ["json", "alembic"])
 def test_a_folder_without_init_is_not_escaping(name: str, make_target, capsys) -> None:
-    """A namespace folder loses to any installed package of that name (`alembic init` makes one)."""
+    """A name that ends at a folder with no `__init__.py` names no file (T2-D43)."""
     root = make_target()
     _apply(
         root, {f"{name}/env.py": "X = 1\n", ENGINE: f"import {name}\nimport importlib.resources\n"}
@@ -209,3 +211,141 @@ def test_a_root_package_plumb_has_loaded_is_a_refusal(make_target, capsys) -> No
     code = main(["imports", "--root", str(root), "--python-path", "src"])
     assert code == REFUSAL
     assert "plumb has a module of that name loaded" in capsys.readouterr().err
+
+
+# T2-D43: an escaping import is defined by the file its name names, read folder by folder from
+# the python-path folder or the repo root, with or without `__init__.py`. Juval's table
+# (2026-12-18), plus a stdlib name. Each tree is placed at the repo root and in `python-path`.
+PLACEMENTS = {"root": "", "python-path": "src/"}
+REMEDY = (
+    "If `{name}` is meant to name an installed package, rename the repository folder "
+    "`{folder}/`; otherwise the import is the defect. Adding `__init__.py` does not fix this."
+)
+
+
+@dataclass(frozen=True)
+class Named:
+    name: str
+    edits: Callable[[str], dict[str, str]]  # the placement's prefix -> edits
+    names: str | None  # the file the import names, from the prefix; None: the step passes
+    folder: str = ""  # the first folder with no `__init__.py` the walk crossed, from the prefix
+
+
+NAMED = [
+    Named(
+        "1-tests-support-no-init",
+        lambda p: {f"{p}tests/support.py": "X = 1\n", ENGINE: "from tests import support\n"},
+        "tests/support.py",
+        "tests",
+    ),
+    Named(
+        "2-alembic-init-folder",
+        lambda p: {
+            f"{p}alembic/env.py": "X = 1\n",
+            f"{p}alembic/versions/0001_first.py": "X = 1\n",
+            ENGINE: "from alembic.config import Config\n",
+        },
+        None,
+    ),
+    Named(
+        "3-nested-folders-no-init",
+        lambda p: {
+            f"{p}tests/helpers/db.py": "x = 1\n",
+            ENGINE: "from tests.helpers.db import x\n",
+        },
+        "tests/helpers/db.py",
+        "tests",
+    ),
+    Named(
+        "4-bare-import-of-a-folder",
+        lambda p: {f"{p}alembic/env.py": "X = 1\n", ENGINE: "import alembic\n"},
+        None,
+    ),
+    Named(
+        "5-root-alembic-config",
+        lambda p: {
+            f"{p}alembic/config.py": "class Config: ...\n",
+            ENGINE: "from alembic.config import Config\n",
+        },
+        "alembic/config.py",
+        "alembic",
+    ),
+    Named("6-clean-tree", lambda p: {}, None),
+    Named(
+        "stdlib-name-logging-handlers",
+        lambda p: {f"{p}logging/handlers.py": "X = 1\n", ENGINE: "import logging.handlers\n"},
+        "logging/handlers.py",
+        "logging",
+    ),
+]
+
+
+@pytest.mark.parametrize("placement", PLACEMENTS)
+@pytest.mark.parametrize("fixture", NAMED, ids=lambda f: f.name)
+def test_an_import_escapes_when_its_name_names_a_file(
+    fixture: Named, placement: str, make_target, capsys
+) -> None:
+    prefix = PLACEMENTS[placement]
+    root = make_target()
+    _apply(root, fixture.edits(prefix))
+    code, out = _step(root, capsys)
+    if fixture.names is None:
+        assert code == 0, out
+        return
+    assert code == FINDING, out
+    assert f"escaping import: `{ENGINE}:" in out, out
+    assert f"names `{prefix}{fixture.names}`, outside `src/sandbox/`" in out, out
+    assert REMEDY.format(name=fixture.folder, folder=prefix + fixture.folder) in out, out
+
+
+@pytest.mark.parametrize("fixture", [f for f in NAMED if f.names], ids=lambda f: f.name)
+def test_lint_imports_alone_passes_an_escaping_import(
+    fixture: Named, make_target, lint: Lint
+) -> None:
+    root = make_target()
+    _apply(root, fixture.edits(""))
+    result = lint(root, COMPOSITION)
+    assert result.returncode == 0, result.stdout
+
+
+def test_fixtures_1_and_5_have_one_message_shape(make_target, capsys) -> None:
+    """Eric: plumb can't tell "ambiguous" from "repo-only"; one shape, only the names differ."""
+    shape = re.compile(
+        r"escaping import: `[^`]+:\d+` `[^`]+` names `[^`]+`, outside `src/sandbox/` "
+        r"\(a forbidden import; no exemption allows it\)\. "
+        + re.escape(REMEDY).replace(r"\{name\}", "[^`]+").replace(r"\{folder\}", "[^`]+")
+    )
+    for fixture in (NAMED[0], NAMED[4]):
+        root = make_target()
+        _apply(root, fixture.edits(""))
+        _, out = _step(root, capsys)
+        assert shape.search(out), out
+        shutil.rmtree(root)
+
+
+def test_no_escaping_import_message_suggests_adding_init(make_target, capsys) -> None:
+    add = re.compile(r"\b(add|put|create)\b[^.]*__init__\.py", re.IGNORECASE)
+    for fixture in [f for f in NAMED if f.names] + [FIXTURES[2], FIXTURES[3]]:
+        root = make_target()
+        _apply(root, fixture.edits("") if isinstance(fixture, Named) else fixture.edits)
+        _, out = _step(root, capsys)
+        assert "escaping import: " in out, out
+        assert not add.search(out), out
+        shutil.rmtree(root)
+
+
+def test_a_regular_package_gets_no_remedy_line(make_target, capsys) -> None:
+    root = make_target()
+    _apply(root, FIXTURES[3].edits)  # tests/__init__.py exists
+    _, out = _step(root, capsys)
+    assert "names `tests/support.py`" in out, out
+    assert "rename the repository folder" not in out
+
+
+def test_no_code_path_reads_installed_package_metadata() -> None:
+    from plumb.imports import manager, rules_engine, source_access
+
+    for module in (manager, rules_engine, source_access):
+        text = inspect.getsource(module)
+        for forbidden in ("importlib.metadata", "find_spec", "site-packages", "pkgutil"):
+            assert forbidden not in text, (module.__name__, forbidden)

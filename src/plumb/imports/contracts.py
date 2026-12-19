@@ -21,15 +21,25 @@ class Source:
 
 
 @dataclass(frozen=True, slots=True)
+class NamedFile:
+    """The repository file a dotted name names (T2-D43), from the repo root."""
+
+    path: str
+    bare_name: str = ""  # the name's part that reached the first folder with no `__init__.py`
+    bare_folder: str = ""  # that folder, from the repo root; "" if the walk crossed none
+
+
+@dataclass(frozen=True, slots=True)
 class Site:
     path: str
     line: int
     name: str  # the imported name, or the dynamic-import callable
-    resolves_to: str = ""  # an escaping import's file in the repository
+    names: NamedFile | None = None  # an escaping import's file in the repository
 
 
 @dataclass(frozen=True, slots=True)
 class ImportsReport:
+    package_dir: str  # the target's package, from the repo root
     unread_files: tuple[str, ...]  # refusal
     unplaced_packages: tuple[str, ...]  # refusal
     escaping_imports: tuple[Site, ...]  # finding: a forbidden import

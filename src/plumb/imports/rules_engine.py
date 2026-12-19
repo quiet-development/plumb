@@ -8,7 +8,7 @@ escaping import and a dynamic import are forbidden imports, which no exemption a
 import ast
 from collections.abc import Iterable, Iterator
 
-from plumb.imports.contracts import ImportsReport, Site, Source, SourceFile
+from plumb.imports.contracts import ImportsReport, NamedFile, Site, Source, SourceFile
 from plumb.inputs.contracts import ServiceLayout, place_packages
 
 # The named forms of a dynamic import (Juval Q2, 3: `getattr(importlib, name)` gets past them).
@@ -27,15 +27,18 @@ DYNAMIC = frozenset(
 
 
 class ImportRulesEngine:
-    def imported_names(self, source: Source) -> frozenset[str]:
-        """The top-level name of every absolute import in the package."""
-        return frozenset(name.split(".")[0] for f in source.files for _, name in _absolute(f.tree))
+    def candidate_names(self, source: Source) -> frozenset[str]:
+        """Every dotted name an absolute import in the package could name a file by."""
+        return frozenset(
+            name for f in source.files for _, names in _absolute(f.tree) for name in names
+        )
 
     def report(
-        self, layout: ServiceLayout, source: Source, in_repo: dict[str, str]
+        self, layout: ServiceLayout, source: Source, in_repo: dict[str, NamedFile]
     ) -> ImportsReport:
         root = layout.root_package
         return ImportsReport(
+            package_dir=source.package_dir,
             unread_files=tuple(
                 f.path for f in source.files if f.module not in source.graph_modules
             ),
@@ -45,20 +48,27 @@ class ImportRulesEngine:
         )
 
 
-def _absolute(tree: ast.Module) -> Iterator[tuple[int, str]]:
+def _absolute(tree: ast.Module) -> Iterator[tuple[int, tuple[str, ...]]]:
+    """Each absolute import, with the names to try in order: for `from a.b import c`, `a.b.c`
+    then `a.b` (T2-D43)."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            yield from ((node.lineno, a.name) for a in node.names)
+            yield from ((node.lineno, (a.name,)) for a in node.names)
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            yield node.lineno, node.module
+            members = tuple(f"{node.module}.{a.name}" for a in node.names if a.name != "*")
+            yield node.lineno, (*members, node.module)
 
 
-def _escaping(files: Iterable[SourceFile], root: str, in_repo: dict[str, str]) -> Iterator[Site]:
+def _escaping(
+    files: Iterable[SourceFile], root: str, in_repo: dict[str, NamedFile]
+) -> Iterator[Site]:
     for f in files:
-        for line, name in sorted(_absolute(f.tree)):
-            top = name.split(".")[0]
-            if top != root and top in in_repo:
-                yield Site(f.path, line, name, in_repo[top])
+        for line, names in sorted(_absolute(f.tree)):
+            if names[-1].split(".")[0] == root:
+                continue
+            hit = next((n for n in names if n in in_repo), None)
+            if hit:
+                yield Site(f.path, line, names[-1], in_repo[hit])
 
 
 def _dynamic(f: SourceFile) -> Iterator[Site]:
