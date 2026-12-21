@@ -63,7 +63,7 @@ class CodeAccess:
 
     def _source(self, root_package: str) -> Path:
         src = self._root / "src"
-        return src if (src / root_package).is_dir() else self._root
+        return src if src.joinpath(*root_package.split(".")).is_dir() else self._root
 
 
 def _contract_module(

@@ -21,15 +21,19 @@ class SourceAccess:
         self._path = (root / python_path).resolve()
 
     def read(self, root_package: str) -> Source:
-        package_dir = self._path / root_package
+        # A dotted root (a namespace portion, `company.sandbox`) is a folder per segment.
+        package_dir = self._path.joinpath(*root_package.split("."))
         if not package_dir.is_dir():
             raise PlumbError(
                 f"{root_package}: no package folder at {self._rel(package_dir)}; set the "
                 "python-path input to the folder that holds it (`.` for the repo root)"
             )
-        if root_package in sys.modules:
-            # grimp asks the import system, which returns the loaded module: plumb's own copy.
-            raise PlumbError(f"{root_package}: plumb has a module of that name loaded; rename it")
+        # grimp asks the import system, which returns the loaded module: plumb's own copy. A
+        # dotted root's parent counts only as a regular package; grimp itself loads the
+        # namespace parent, and `plumb check` reads the source twice in one process.
+        top = root_package.partition(".")[0]
+        if root_package in sys.modules or getattr(sys.modules.get(top), "__file__", None):
+            raise PlumbError(f"{top}: plumb has a module of that name loaded; rename it")
         files = tuple(
             self._file(f) for f in sorted(package_dir.rglob("*.py")) if "__pycache__" not in f.parts
         )

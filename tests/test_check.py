@@ -7,6 +7,7 @@ absent and reports it as not checked (not a finding). At `v0.4.0`, lint-imports 
 """
 
 import json
+import re
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -335,3 +336,40 @@ def test_a_config_plumb_can_t_read_is_a_refusal(make_target, capsys) -> None:
     code, out = _check(root, "edge-rules", capsys)
     assert code == 2, out
     assert f"{EDGES}: not UTF-8" in out
+
+
+@pytest.fixture
+def dotted_root(make_target) -> Path:
+    """The test target with a dotted root package (a namespace portion): `company.sandbox` in
+    src/company/sandbox, with no `__init__.py` in src/company."""
+    root = make_target()
+    (root / "src/company").mkdir()
+    (root / "src/sandbox").rename(root / "src/company/sandbox")
+    for path in [*root.rglob("*.py"), *root.rglob("*.toml")]:
+        text = path.read_text(encoding="utf-8")
+        path.write_text(re.sub(r"(?<![\w.])sandbox(?=[.\"])", "company.sandbox", text))
+    assert main(["config", "--root", str(root)]) == 0
+    return root
+
+
+def test_a_dotted_root_package_is_checked(dotted_root: Path, capsys) -> None:
+    """At `v0.4.0`, lint-imports read this tree; the package folder is one folder per segment."""
+    for rules in ("composition-rules", "edge-rules"):
+        code, out = _check(dotted_root, rules, capsys)
+        assert code == 0, out
+    code, out = _run(["conformance", "docs/design/skeleton.md", "--root", str(dotted_root)], capsys)
+    assert code == 0, out
+
+
+def test_a_dotted_root_s_sibling_is_outside_it(dotted_root: Path, capsys) -> None:
+    """An import of the root's own modules is not escaping; one of its namespace sibling is."""
+    (dotted_root / "src/company/other.py").write_text("X = 1\n")
+    engine = dotted_root / "src/company/sandbox/engines/pricing/engine.py"
+    engine.write_text(
+        engine.read_text()
+        + "import company.sandbox.engines.pricing.contract\nimport company.other\n"
+    )
+    code, out = _check(dotted_root, "composition-rules", capsys)
+    assert code == 1, out
+    assert "`company.other` names `src/company/other.py`" in out, out
+    assert "`company.sandbox.engines.pricing.contract`" not in out, out

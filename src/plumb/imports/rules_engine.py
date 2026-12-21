@@ -131,7 +131,7 @@ def _escaping(
 ) -> Iterator[Site]:
     for f in files:
         for line, names in sorted(_absolute(f.tree)):
-            if names[-1].split(".")[0] == root:
+            if _under_module(names[-1], root):
                 continue
             outside = (
                 n for n in names if n in in_repo and not _under(in_repo[n].path, package_dir)
