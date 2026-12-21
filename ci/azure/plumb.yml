@@ -14,7 +14,7 @@ parameters:
   - name: root
     type: string
     default: "."
-  - name: pythonPath
+  - name: pythonPath  # the one folder that holds the root package, relative to root
     type: string
     default: src
 
@@ -25,11 +25,12 @@ steps:
       export PATH="$HOME/.local/bin:$PATH"
       PLUMB="git+https://github.com/quiet-development/plumb@${{ parameters.version }}"
       cd "${{ parameters.root }}"
-      export PYTHONPATH="${{ parameters.pythonPath }}" COLUMNS=200
+      PYTHON_PATH="${{ parameters.pythonPath }}"  # not PYTHONPATH: plumb's own modules first
+      export COLUMNS=200
       case "${{ parameters.check }}" in
         config) uvx --from "$PLUMB" plumb config --check ;;
         composition-rules|edge-rules)
-          uvx --from "$PLUMB" plumb check "${{ parameters.check }}" --python-path "$PYTHONPATH" ;;
+          uvx --from "$PLUMB" plumb check "${{ parameters.check }}" --python-path "$PYTHON_PATH" ;;
         *) echo "unknown check '${{ parameters.check }}'"; exit 2 ;;
       esac
     displayName: plumb ${{ parameters.check }}

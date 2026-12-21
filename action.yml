@@ -12,7 +12,9 @@ inputs:
     description: The target repo root, relative to the workspace.
     default: "."
   python-path:
-    description: Where the target's root package is, relative to root (PYTHONPATH for lint-imports).
+    description: >-
+      The one folder that holds the target's root package, relative to root (`.` for root
+      itself). plumb sets lint-imports' PYTHONPATH from it.
     default: src
 runs:
   using: composite
@@ -24,7 +26,8 @@ runs:
       working-directory: ${{ inputs.root }}
       env:
         CHECK: ${{ inputs.check }}
-        PYTHONPATH: ${{ inputs.python-path }}
+        # Not PYTHONPATH: the target's folder must not come before plumb's own modules.
+        PYTHON_PATH: ${{ inputs.python-path }}
         COLUMNS: "200"
       run: |
         case "$CHECK" in
@@ -32,6 +35,6 @@ runs:
           # `plumb check` runs `plumb imports` before lint-imports on the composition rules, and
           # skips a contract whose protected package is not built yet (T2-D36, T2-D47).
           composition-rules|edge-rules)
-            uvx --from "$GITHUB_ACTION_PATH" plumb check "$CHECK" --python-path "$PYTHONPATH" ;;
+            uvx --from "$GITHUB_ACTION_PATH" plumb check "$CHECK" --python-path "$PYTHON_PATH" ;;
           *) echo "plumb action: unknown check '$CHECK' (config, composition-rules, edge-rules)"; exit 2 ;;
         esac

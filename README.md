@@ -47,8 +47,9 @@ jobs:
           check: config            # or composition-rules, edge-rules
 ```
 
-Inputs: `check` (required), `root` (default `.`), `python-path` (default `src`, the
-PYTHONPATH for `lint-imports`). Run each check as its own job, so each is its own status check.
+Inputs: `check` (required), `root` (default `.`), `python-path` (default `src`, the one
+folder that holds the root package, relative to `root`; plumb sets lint-imports' PYTHONPATH
+from it). Run each check as its own job, so each is its own status check.
 From `v0.3.0`, `composition-rules` replaces `check: import-direction` and `edge-rules` replaces
 `check: import-edges`; the old names fail (exit 2). The check is the import-direction check, and
 the input names its rules (T2-D19). `v0.3.0` also changes the generated text (a rule's id and
@@ -65,8 +66,10 @@ reports such a service as Not checked, not as a modules shortfall. A tree
 with an unread file or an unplaced package is refused (exit 2), and an escaping or dynamic import
 fails the check (exit 1). `plumb imports` reads the root package only in the `python-path`
 folder: a target with its root package at the repo root sets `python-path: "."`, or the step
-refuses. The dependencies are pinned exactly; Python's own version is not. The generated text does not
-change; the conformance report's reason for an unplaced package now starts "unplaced package".
+refuses. `python-path` is now one folder, not a PYTHONPATH list: a value that names more than
+one (`src:gen`) is refused (exit 2). The dependencies are pinned exactly; Python's own version
+is not. The generated text does not change; the conformance report's reason for an unplaced
+package now starts "unplaced package".
 
 Azure Pipelines: `ci/azure/plumb.yml`, a step template (untested; no Azure target yet). Set its
 `version` to the full commit SHA with the tag as a comment: `version: <SHA> # v0.5.0` (T2-D46).

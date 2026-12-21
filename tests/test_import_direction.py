@@ -483,3 +483,11 @@ def test_a_file_plumb_can_t_read_is_a_refusal(make_target, capsys) -> None:
     code = main(["imports", "--root", str(root), "--python-path", "src"])
     assert code == REFUSAL
     assert "src/sandbox/engines/pricing/old.py: can't read it" in capsys.readouterr().err
+
+
+def test_a_python_path_of_more_than_one_folder_is_a_refusal(make_target, capsys) -> None:
+    """Until v0.5.0 the input was lint-imports' PYTHONPATH; now it is one folder."""
+    root = make_target()
+    code = main(["check", "composition-rules", "--root", str(root), "--python-path", "src:gen"])
+    assert code == REFUSAL
+    assert "python-path 'src:gen': one folder" in capsys.readouterr().err
