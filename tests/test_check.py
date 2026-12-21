@@ -327,3 +327,11 @@ def test_a_missing_layer_package_is_a_refusal(make_target) -> None:
     graph = frozenset({"sandbox", "sandbox.managers", "sandbox.clients", "sandbox.engines"})
     _, _, missing = ImportRulesEngine().runnable(config, layout, graph)
     assert missing == ("sandbox.utilities",)
+
+
+def test_a_config_plumb_can_t_read_is_a_refusal(make_target, capsys) -> None:
+    root = make_target()
+    (root / EDGES).write_bytes(b"\xff\xfe not utf-8\n")
+    code, out = _check(root, "edge-rules", capsys)
+    assert code == 2, out
+    assert f"{EDGES}: not UTF-8" in out

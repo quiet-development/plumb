@@ -26,6 +26,10 @@ class LintAccess:
             return tomllib.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             raise PlumbError(f"{config_file}: not found; run `plumb config`") from None
+        except OSError as exc:
+            raise PlumbError(f"{config_file}: can't read it: {exc.strerror}") from None
+        except UnicodeDecodeError as exc:
+            raise PlumbError(f"{config_file}: not UTF-8: {exc}") from None
         except tomllib.TOMLDecodeError as exc:
             raise PlumbError(f"{config_file}: not TOML: {exc}") from None
 

@@ -61,7 +61,14 @@ class SourceAccess:
         relative = path.relative_to(self._path).with_suffix("")
         parts = relative.parts[:-1] if relative.name == "__init__" else relative.parts
         try:
-            tree = ast.parse(path.read_bytes(), filename=str(path))
+            data = path.read_bytes()
+        except OSError as exc:
+            # A broken link, a folder named `*.py`, a file plumb may not read: a refusal, as in
+            # the walk's own reads. The path is shown as listed: a link's target may not exist.
+            shown = (Path(self._rel(self._path)) / path.relative_to(self._path)).as_posix()
+            raise PlumbError(f"{shown}: can't read it: {exc.strerror}") from None
+        try:
+            tree = ast.parse(data, filename=str(path))
         except (SyntaxError, ValueError) as exc:
             raise PlumbError(f"{self._rel(path)}: can't parse it: {exc}") from exc
         return SourceFile(self._rel(path), ".".join(parts), tree)

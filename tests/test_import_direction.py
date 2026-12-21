@@ -474,3 +474,12 @@ def test_a_link_loop_names_no_file(make_target, capsys) -> None:
     code, out = _step(root, capsys)
     assert code == FINDING, out
     assert "names `pkg/__init__.py`" in out, out
+
+
+def test_a_file_plumb_can_t_read_is_a_refusal(make_target, capsys) -> None:
+    """A broken link listed as `*.py`: exit 2 with the path, not a traceback (exit 1)."""
+    root = make_target()
+    (root / "src/sandbox/engines/pricing/old.py").symlink_to(root / "nowhere.py")
+    code = main(["imports", "--root", str(root), "--python-path", "src"])
+    assert code == REFUSAL
+    assert "src/sandbox/engines/pricing/old.py: can't read it" in capsys.readouterr().err
