@@ -107,7 +107,7 @@ class Partition:
 
     services: tuple[str, ...]  # layout service packages (not scanned below)
     exemptions: tuple[str, ...]  # exemption packages and the composition root (not scanned below)
-    grouping: tuple[str, ...]  # proper ancestors of a service package (scanned below)
+    grouping: tuple[str, ...]  # proper ancestors of a placed package (scanned below)
     unplaced: tuple[str, ...]  # anything else: an unplaced package (T2-D39)
 
 
@@ -115,7 +115,9 @@ def place_packages(layout: ServiceLayout, modules: Iterable[str]) -> Partition:
     """The one partition of the code under each layer package (T2-D22 (9), T2-D36 (2)).
 
     The conformance check's modules surface reports `unplaced` as a surplus; the import-direction
-    step refuses a tree with any. Grouping is derived from the layout, never declared in it.
+    step refuses a tree with any. Grouping is derived from the layout, never declared in it: a
+    proper ancestor of any package the layout places, a service, an exemption or the
+    composition root (T2-D22 (9) as amended 2026-12-21).
     """
     modules = frozenset(modules)
     services = {s.package for s in layout.services}
@@ -131,7 +133,7 @@ def place_packages(layout: ServiceLayout, modules: Iterable[str]) -> Partition:
                 groups["e"].append(module)
             elif module in services:
                 groups["s"].append(module)
-            elif any(p.startswith(module + ".") for p in services):
+            elif any(p.startswith(module + ".") for p in services | exempt):
                 groups["g"].append(module)
                 stack.append(module)
             else:

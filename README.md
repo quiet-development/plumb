@@ -191,7 +191,8 @@ the record and the Markdown is rendered from it. Per surface, the record has `fi
 - **Modules** are scanned from each layer package down (T2-D22 (9)). Each package under it is
   a layout service package (stop: a surplus if no cleared or revising document declares it), an
   exemption package from `[exemptions]` (stop), a grouping package, which is a proper ancestor
-  of a service package (look inside it; never a finding), or anything else (a surplus). What is
+  of any package the layout places: a service, an exemption or the composition root (look inside
+  it; never a finding; T2-D22 (9) as amended 2026-12-21), or anything else (a surplus). What is
   declared is one rule, shared with `plumb config` (T2-D22 (10)): a declaring row in a cleared
   or revising document. A revising document's body is its last cleared revision.
 - **Call edges** are read with grimp, for each declaring row A, from every module in A's

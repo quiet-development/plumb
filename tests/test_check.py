@@ -418,3 +418,26 @@ def test_a_relative_import_of_a_dotted_root_itself_is_not_escaping(dotted_root: 
     engine.write_text(engine.read_text() + "from .... import sandbox\n")
     code, out = _check(dotted_root, "composition-rules", capsys)
     assert code == 0, out
+
+
+def test_an_exemption_below_a_non_service_folder_is_placed(make_target, capsys) -> None:
+    """T2-D22 (9) as amended (2026-12-21): `sandbox.engines.common` is a grouping package, the
+    ancestor of an exemption, not unplaced; anything else beside the exemption still is."""
+    root = make_target()
+    for package in ("engines/common", "engines/common/helpers"):
+        (root / "src/sandbox" / package).mkdir()
+        (root / "src/sandbox" / package / "__init__.py").write_text("")
+    layout = root / "service-layout.toml"
+    layout.write_text(
+        layout.read_text() + '\n[exemptions.helpers]\npackage = "sandbox.engines.common.helpers"'
+        '\nreason = "shared helpers"\n',
+        encoding="utf-8",
+    )
+    assert main(["config", "--root", str(root)]) == 0
+    for rules in ("composition-rules", "edge-rules"):
+        code, out = _check(root, rules, capsys)
+        assert code == 0, out
+    (root / "src/sandbox/engines/common/other.py").write_text("X = 1\n")
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 2, out
+    assert "unplaced package sandbox.engines.common.other" in out, out
