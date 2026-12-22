@@ -38,11 +38,15 @@ class LintAccess:
         with tempfile.TemporaryDirectory(prefix="plumb-check-") as folder:
             path = Path(folder) / "importlinter.toml"
             path.write_text(_toml(config), encoding="utf-8")
-            # PYTHONPATH puts the target first; COLUMNS stops the report wrapping long names.
-            env = {**os.environ, "PYTHONPATH": str(self._path), "COLUMNS": "200"}
+            # lint-imports puts its working directory first on sys.path, so it runs in the
+            # python-path folder: the package it reads is the one plumb's refusals and skips
+            # read, not a same-named one at the repo root. PYTHONPATH is that folder as ".", so
+            # no absolute path, which may hold `:`, is split (the fifth review of plumb #7).
+            # COLUMNS stops the report wrapping long names.
+            env = {**os.environ, "PYTHONPATH": ".", "COLUMNS": "200"}
             result = subprocess.run(
                 [lint_imports, "--config", str(path), "--no-cache"],
-                cwd=self._root,
+                cwd=self._path,
                 env=env,
                 capture_output=True,
                 text=True,

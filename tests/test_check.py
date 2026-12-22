@@ -535,3 +535,28 @@ def test_a_withdrawn_introducer_with_a_live_toucher_is_not_stranded(
         (f["finding"], f["service"]) for f in modules["findings"]
     }, out
     assert modules["not_checked"] == [], out
+
+
+def test_a_checkout_path_with_a_colon_is_checked(make_target, tmp_path: Path, capsys) -> None:
+    """The fifth review of plumb #7: lint-imports' PYTHONPATH held the absolute folder, which a
+    `:` in the checkout path split, so lint-imports couldn't find the package (exit 1)."""
+    import shutil
+
+    root = tmp_path / "work:2026" / "target"
+    shutil.copytree(make_target(), root)
+    for rules in ("composition-rules", "edge-rules"):
+        code, out = _check(root, rules, capsys)
+        assert code == 0, out
+
+
+def test_lint_imports_reads_the_package_plumb_read(make_target, capsys) -> None:
+    """The fifth review of plumb #7: lint-imports puts its working directory first on sys.path.
+    Run from the repo root, a root-level `sandbox/` shadowed `src/sandbox`, so the rules ran on
+    another copy than the one the refusals and skips were computed on."""
+    root = make_target()
+    (root / "sandbox").mkdir()
+    (root / "sandbox" / "__init__.py").write_text("")
+    for rules in ("composition-rules", "edge-rules"):
+        code, out = _check(root, rules, capsys)
+        assert code == 0, out
+    assert "Contracts: 6 kept, 0 broken." in _check(root, "composition-rules", capsys)[1]
