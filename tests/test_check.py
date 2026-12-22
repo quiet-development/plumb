@@ -512,3 +512,26 @@ def test_newer_syntax_is_refused_only_where_plumb_must_parse(make_target, tmp_pa
     code, out = _check(root, "composition-rules", capsys)
     assert code == 2, out
     assert "can't parse it with Python" in out, out
+
+
+def test_a_withdrawn_introducer_with_a_live_toucher_is_not_stranded(
+    declared_not_built: Path, tmp_path: Path, capsys
+) -> None:
+    """The fourth review of plumb #7: stranded means no live row touches the service too
+    (DESIGN-FORMAT; design-to-board's check 9). A live I2 touches RefundsEngine, so its missing
+    package is a shortfall, not Not checked."""
+    _strand(declared_not_built)
+    doc = declared_not_built / "docs/design/refunds.md"
+    lines = doc.read_text().splitlines()
+    i1 = next(n for n, line in enumerate(lines) if line.startswith("| I1 |"))
+    lines.insert(i1 + 1, "| I2 | I2: work | | | RefundsEngine | I1 | 1 | scratch:x.md | r2 |")
+    doc.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    record_path = tmp_path / "record.json"
+    argv = ["conformance", "docs/design/refunds.md", "--root", str(declared_not_built)]
+    code, out = _run([*argv, "--json", str(record_path)], capsys)
+    assert code == 1, out
+    modules = json.loads(record_path.read_text())["surfaces"]["modules"]
+    assert ("shortfall", "RefundsEngine") in {
+        (f["finding"], f["service"]) for f in modules["findings"]
+    }, out
+    assert modules["not_checked"] == [], out

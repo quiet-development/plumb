@@ -61,8 +61,8 @@ class ServiceRow:
     service: str
     layer: str
     calls: tuple[Call, ...] | None  # None: a referenced row (not a declaration)
-    # Its `Introduced in` names a withdrawn increment: the document can't tell whether the
-    # service was delivered (DESIGN-FORMAT, T2-D16).
+    # Its `Introduced in` names a withdrawn increment and no live increment touches it: the
+    # document can't tell whether the service was delivered (DESIGN-FORMAT, T2-D16).
     stranded: bool = False
 
 

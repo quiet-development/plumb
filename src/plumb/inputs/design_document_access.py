@@ -72,7 +72,13 @@ class DesignDocumentAccess:
         withdrawn = {
             row[0] for row in increments if any(p.startswith("withdrawn") for p in _list(row[8]))
         }
-        rows = tuple(_service_row(row, touched, withdrawn, rel) for row in services)
+        # Stranded (DESIGN-FORMAT): `Introduced in` names a withdrawn row and no live row touches
+        # the service. design-to-board's check 9 enforces the second half; plumb runs no checks,
+        # so it reads both rather than trust them (the fourth review of plumb #7).
+        live_touched = {
+            name for row in increments if row[0] not in withdrawn for name in _list(row[4])
+        }
+        rows = tuple(_service_row(row, touched, withdrawn, live_touched, rel) for row in services)
         named = {row.service for row in rows}
         for name in sorted(touched - named):
             _fail(rel, f"`Touches` names {name}, which has no Services row")
@@ -133,7 +139,9 @@ def _table(lines: list[str], heading: str, header: tuple[str, ...], rel: str) ->
     return rows
 
 
-def _service_row(cells: tuple, touched: set[str], withdrawn: set[str], rel: str) -> ServiceRow:
+def _service_row(
+    cells: tuple, touched: set[str], withdrawn: set[str], live_touched: set[str], rel: str
+) -> ServiceRow:
     service, layer, _, introduced_in, calls = cells
     if layer not in LAYERS:
         _fail(rel, f"{service}: Layer {layer!r} is not one of {', '.join(LAYERS)}")
@@ -142,7 +150,10 @@ def _service_row(cells: tuple, touched: set[str], withdrawn: set[str], rel: str)
     if not calls:
         _fail(rel, f"{service}: a declaring row with a blank `Calls` (write `none`)")
     return ServiceRow(
-        service=service, layer=layer, calls=_calls(calls), stranded=introduced_in in withdrawn
+        service=service,
+        layer=layer,
+        calls=_calls(calls),
+        stranded=introduced_in in withdrawn and service not in live_touched,
     )
 
 
