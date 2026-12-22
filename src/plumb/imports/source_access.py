@@ -34,6 +34,16 @@ class SourceAccess:
                 f"{root_package}: no package folder at {self._rel(package_dir)}; set the "
                 "python-path input to the folder that holds it (`.` for the repo root)"
             )
+        segments = root_package.split(".")
+        for depth in range(1, len(segments)):
+            init = self._path.joinpath(*segments[:depth], "__init__.py")
+            if init.is_file():
+                # grimp would import it (running its code) and then refuse: NotATopLevelModule.
+                raise PlumbError(
+                    f"{root_package}: {'.'.join(segments[:depth])} is a regular package "
+                    f"({self._rel(init)}); a dotted root package's parents must be namespace "
+                    "folders, with no __init__.py: grimp and lint-imports take no other root"
+                )
         # grimp asks the import system, which returns the loaded module: plumb's own copy. A
         # dotted root's parent counts only as a regular package; grimp itself loads the
         # namespace parent, and `plumb check` reads the source twice in one process.
@@ -90,7 +100,8 @@ class SourceAccess:
             graph = grimp.build_graph(root_package, cache_dir=None)
         except Exception as exc:  # grimp raises several types for an unreadable package
             raise PlumbError(
-                f"{root_package}: grimp can't read the code at {self._path}: {exc}"
+                f"{root_package}: grimp can't read the code at {self._path}: "
+                f"{str(exc) or type(exc).__name__}"
             ) from exc
         finally:
             sys.path.remove(str(self._path))

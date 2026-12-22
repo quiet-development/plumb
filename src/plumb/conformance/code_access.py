@@ -29,7 +29,8 @@ class CodeAccess:
             graph = grimp.build_graph(root_package, cache_dir=None)
         except Exception as exc:  # grimp raises several types for an unreadable package
             raise PlumbError(
-                f"{root_package}: grimp can't read the code at {source}: {exc}"
+                f"{root_package}: grimp can't read the code at {source}: "
+                f"{str(exc) or type(exc).__name__}"
             ) from exc
         finally:
             sys.path.remove(str(source))

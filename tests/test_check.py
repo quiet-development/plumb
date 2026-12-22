@@ -385,3 +385,17 @@ def test_a_relative_import_past_a_dotted_root_is_escaping(dotted_root: Path, cap
     assert code == 1, out
     assert "`company` names `src/company/other.py`" in out, out
     assert out.count("escaping import:") == 1, out
+
+
+def test_a_dotted_root_under_a_regular_package_is_refused_before_its_code_runs(
+    dotted_root: Path, tmp_path: Path, capsys
+) -> None:
+    """grimp and lint-imports take only namespace parents; at `v0.4.0` lint-imports failed too.
+    plumb refuses first, with the reason, so the parent's `__init__.py` never runs."""
+    ran = tmp_path / "ran"
+    (dotted_root / "src/company/__init__.py").write_text(f"open({str(ran)!r}, 'w').close()\n")
+    for rules in ("composition-rules", "edge-rules"):
+        code, out = _check(dotted_root, rules, capsys)
+        assert code == 2, out
+        assert "company is a regular package (src/company/__init__.py)" in out, out
+    assert not ran.exists()
