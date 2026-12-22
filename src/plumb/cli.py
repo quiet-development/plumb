@@ -14,7 +14,7 @@ from plumb.config.manager import ConfigManager
 from plumb.conformance.manager import ConformanceManager
 from plumb.imports.contracts import ImportsReport, RulesReport, Site
 from plumb.imports.manager import ImportsManager
-from plumb.inputs.contracts import PlumbError
+from plumb.inputs.contracts import PlumbError, Refusals
 
 RULES = {
     "composition-rules": "importlinter.composition.toml",
@@ -133,16 +133,7 @@ def _imports_lines(report: ImportsReport) -> list[str]:
     lines = []
     if report.refused:
         lines.append("refusal (exit 2): the import-direction check can't evaluate this tree")
-    lines += [
-        f"unread file {path}: not a module in the import graph, so no rule reads it. "
-        "Put an __init__.py in every folder under the root package"
-        for path in report.unread_files
-    ]
-    lines += [
-        f"unplaced package {package}: service-layout.toml places it as no service, exemption "
-        "or grouping package. Add its service's entry, or move the code into a placed package"
-        for package in report.unplaced_packages
-    ]
+    lines += Refusals(report.unread_files, report.unplaced_packages).lines()
     lines += [_escaping_line(report.package_dir, s) for s in report.escaping_imports]
     lines += [
         f"dynamic import ({s.name}) at {s.path}:{s.line}: use an import statement "

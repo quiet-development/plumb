@@ -187,13 +187,21 @@ def test_a_bad_layout_is_a_refusal(make_target, capsys) -> None:
 
 
 def test_unplaced_comes_from_the_function_the_modules_surface_uses() -> None:
-    """T2-D36 (2), T2-D22 (10)'s pattern: both checks call one partition function."""
+    """T2-D36 (2), T2-D22 (10)'s pattern: both checks call one partition function, and (Juval,
+    2026-12-21) one refusal rule over one reading step."""
+    from plumb.conformance import manager as conformance_manager
     from plumb.conformance import surfaces_engine
+    from plumb.imports import manager as imports_manager
     from plumb.imports import rules_engine
+    from plumb.inputs import contracts
     from plumb.inputs.contracts import Partition, place_packages
 
-    for module in (surfaces_engine, rules_engine):
+    for module in (surfaces_engine, contracts):
         assert "place_packages(" in inspect.getsource(module), module.__name__
+    for module in (rules_engine, conformance_manager):
+        assert "refusals(" in inspect.getsource(module), module.__name__
+    for module in (imports_manager, conformance_manager):
+        assert "SourceAccess(" in inspect.getsource(module), module.__name__
     assert [f.name for f in Partition.__dataclass_fields__.values()][3] == "unplaced"
     assert callable(place_packages)
 
@@ -344,7 +352,8 @@ def test_a_regular_package_gets_no_remedy_line(make_target, capsys) -> None:
 
 
 def test_no_code_path_reads_installed_package_metadata() -> None:
-    from plumb.imports import manager, rules_engine, source_access
+    from plumb.imports import manager, rules_engine
+    from plumb.inputs import source_access
 
     for module in (manager, rules_engine, source_access):
         text = inspect.getsource(module)

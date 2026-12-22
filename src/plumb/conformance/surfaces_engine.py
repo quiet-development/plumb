@@ -45,8 +45,11 @@ UNDECLARED = "no Contracts row declares this operation"
 # Reached only if the layout makes a Client of a service the document places in another layer.
 NO_CONTRACT_MODULE = f"{LAYOUT_FILE} makes it a Client, with no contract module"
 NO_NAME = "no conforming operation name maps to this method"
-# T2-D39: the glossary term for a package the layout doesn't place.
-UNPLACED = "unplaced package: not a layout service, exemption or grouping package"
+# T2-D16: a stranded service may never have been delivered, and its row can't be removed.
+STRANDED = (
+    "stranded: its introducing increment was withdrawn, so the document can't tell whether it "
+    "was delivered (T2-D16)"
+)
 
 
 def method_name(operation: str) -> str:
@@ -69,12 +72,13 @@ class SurfacesEngine:
         declaring = [row for row in document.services if row.calls is not None]
         in_force = (*documents, document)
         declared = declared_services(in_force)
+        stranded = frozenset(row.service for d in in_force for row in d.services if row.stranded)
         return ConformanceReport(
             document=document.path,
             map=document.map,
             surfaces={
-                MODULES: _modules(declaring, layout, code, declared),
-                CALL_EDGES: _call_edges(declaring, layout, code, declared),
+                MODULES: _modules(declaring, layout, code, declared, stranded),
+                CALL_EDGES: _call_edges(declaring, layout, code, stranded),
                 OPERATIONS: _operations(document, in_force, layout, code, contract_modules),
             },
         )
@@ -85,24 +89,31 @@ def _built(layout: ServiceLayout, code: CodeGraph, name: str) -> LayoutService |
     if service is None:
         return NotChecked(name, f"no [services.{name}] in {LAYOUT_FILE}")
     if service.package not in code.modules:
-        return NotChecked(name, f"package {service.package} not found")
+        return NotChecked(name, f"package {service.package} not built")
     return service
 
 
 def _modules(
-    declaring: list[ServiceRow], layout: ServiceLayout, code: CodeGraph, declared: frozenset[str]
+    declaring: list[ServiceRow],
+    layout: ServiceLayout,
+    code: CodeGraph,
+    declared: frozenset[str],
+    stranded: frozenset[str],
 ) -> Surface:
+    """A declared service with no package is a shortfall: conformance runs on a delivered map,
+    where "not built yet" (T2-D47, the per-PR check) no longer holds (Juval, 2026-12-21). The
+    one exception is a stranded service, which the document says may never have been built."""
     findings, not_checked = [], []
     for row in declaring:
         built = _built(layout, code, row.service)
+        entry = layout.service(row.service)
         if isinstance(built, LayoutService):
             findings.append(Finding(MATCH, row.service, built.package))
-        elif layout.service(row.service):
-            # T2-D47: declared before its package exists is a normal mid-map state; every
-            # surface and the import-direction check classify it once, as not checked.
-            not_checked.append(built)
+        elif entry and row.service in stranded:
+            not_checked.append(NotChecked(row.service, f"{built.reason}; {STRANDED}"))
         else:
-            findings.append(Finding(SHORTFALL, row.service, "", built.reason))
+            subject = entry.package if entry else ""
+            findings.append(Finding(SHORTFALL, row.service, subject, built.reason))
     findings += _undeclared_packages(layout, code, declared)
     return Surface(findings=tuple(findings), not_checked=tuple(not_checked))
 
@@ -110,9 +121,9 @@ def _modules(
 def _undeclared_packages(
     layout: ServiceLayout, code: CodeGraph, declared: frozenset[str]
 ) -> list[Finding]:
-    """The surplus scan (T2-D22 (9)): a layout service package that no document declares, and
-    every unplaced package. The partition is `place_packages`, which the import-direction step
-    also calls (T2-D36 (2)).
+    """The surplus scan (T2-D22 (9)): a layout service package that no document declares. The
+    partition is `place_packages`, which the refusals also call (T2-D36 (2)); an unplaced
+    package is refused before any surface runs, so none reaches here.
     """
     owners = {s.package: s.name for s in layout.services}
     partition = place_packages(layout, code.modules)
@@ -121,7 +132,6 @@ def _undeclared_packages(
         for p in partition.services
         if owners[p] not in declared
     ]
-    findings += [Finding(SURPLUS, None, p, UNPLACED) for p in partition.unplaced]
     return sorted(findings, key=lambda f: f.subject)
 
 
@@ -130,7 +140,7 @@ def _within(module: str, package: str) -> bool:
 
 
 def _call_edges(
-    declaring: list[ServiceRow], layout: ServiceLayout, code: CodeGraph, declared: frozenset[str]
+    declaring: list[ServiceRow], layout: ServiceLayout, code: CodeGraph, stranded: frozenset[str]
 ) -> Surface:
     findings, not_checked = [], []
     for row in declaring:
@@ -153,11 +163,11 @@ def _call_edges(
             elif layout.service(callee) is None:
                 reason = f"no [services.{callee}] in {LAYOUT_FILE}"
                 findings.append(Finding(SHORTFALL, row.service, callee, reason))
-            elif callee in declared and isinstance(
+            elif callee in stranded and isinstance(
                 absent := _built(layout, code, callee), NotChecked
             ):
-                # T2-D47: the callee is declared and not built yet; one classification.
-                not_checked.append(NotChecked(row.service, f"calls {callee}: {absent.reason}"))
+                reason = f"calls {callee}: {absent.reason}; {STRANDED}"
+                not_checked.append(NotChecked(row.service, reason))
             else:
                 reason = "in Calls; the code doesn't import it"
                 findings.append(Finding(SHORTFALL, row.service, callee, reason))

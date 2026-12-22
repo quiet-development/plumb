@@ -1,33 +1,8 @@
 """DTOs for the import-direction step's own rules (T2-D36, T2-D39)."""
 
-import ast
 from dataclasses import dataclass
 
-
-@dataclass(frozen=True, slots=True)
-class SourceFile:
-    path: str  # from the target repo root, `/`-separated
-    module: str  # the module name its place under the python path gives it
-    tree: ast.Module
-
-
-@dataclass(frozen=True, slots=True)
-class Source:
-    """The target's package as files and as grimp's import graph."""
-
-    package_dir: str  # from the target repo root
-    files: tuple[SourceFile, ...]
-    graph_modules: frozenset[str]
-
-
-@dataclass(frozen=True, slots=True)
-class NamedFile:
-    """The repository file a dotted name names (T2-D43), from the repo root."""
-
-    path: str
-    bare_name: str = ""  # the name's part that reached the first folder with no `__init__.py`
-    bare_folder: str = ""  # that folder, from the repo root; "" if the walk crossed none
-    module: str = ""  # the file's name read from the python-path folder; "" if outside it
+from plumb.inputs.contracts import NamedFile
 
 
 @dataclass(frozen=True, slots=True)

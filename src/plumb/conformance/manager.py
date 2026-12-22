@@ -6,12 +6,15 @@ from plumb.conformance.code_access import CodeAccess
 from plumb.conformance.contracts import ConformanceResult
 from plumb.conformance.report_engine import ReportEngine
 from plumb.conformance.surfaces_engine import SurfacesEngine
+from plumb.inputs.contracts import PlumbError, refusals
 from plumb.inputs.design_document_access import DesignDocumentAccess
 from plumb.inputs.service_layout_access import ServiceLayoutAccess
+from plumb.inputs.source_access import SourceAccess
 
 
 class ConformanceManager:
     def __init__(self, root: Path) -> None:
+        self._root = root
         self._layout = ServiceLayoutAccess(root)
         self._documents = DesignDocumentAccess(root)
         self._code = CodeAccess(root)
@@ -23,6 +26,15 @@ class ConformanceManager:
         layout = self._layout.read()
         target = self._documents.read(document)
         documents = self._documents.read_all()
+        # The same reading step and refusals as `plumb check` (Juval, 2026-12-21): a tree with
+        # an unread file or an unplaced package can't be classified, so nothing is.
+        source = SourceAccess(self._root, str(self._code.folder(layout.root_package)))
+        refused = refusals(layout, source.read(layout.root_package))
+        if refused:
+            raise PlumbError(
+                "refusal: the conformance check can't evaluate this tree\n"
+                + "\n".join(f"  {line}" for line in refused.lines())
+            )
         code = self._code.graph(layout.root_package)
         with_rows = {row.service for row in target.contracts}
         modules = self._code.contract_modules(

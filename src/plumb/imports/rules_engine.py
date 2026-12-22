@@ -8,8 +8,8 @@ escaping import and a dynamic import are forbidden imports, which no exemption a
 import ast
 from collections.abc import Iterable, Iterator
 
-from plumb.imports.contracts import ImportsReport, NamedFile, Site, Skipped, Source, SourceFile
-from plumb.inputs.contracts import ServiceLayout, place_packages
+from plumb.imports.contracts import ImportsReport, Site, Skipped
+from plumb.inputs.contracts import NamedFile, ServiceLayout, Source, SourceFile, refusals
 
 # The named forms of a dynamic import (Juval Q2, 3: `getattr(importlib, name)` gets past them).
 DYNAMIC = frozenset(
@@ -35,12 +35,11 @@ class ImportRulesEngine:
         self, layout: ServiceLayout, source: Source, in_repo: dict[str, NamedFile]
     ) -> ImportsReport:
         root = layout.root_package
+        refused = refusals(layout, source)
         return ImportsReport(
             package_dir=source.package_dir,
-            unread_files=tuple(
-                f.path for f in source.files if f.module not in source.graph_modules
-            ),
-            unplaced_packages=place_packages(layout, source.graph_modules).unplaced,
+            unread_files=refused.unread_files,
+            unplaced_packages=refused.unplaced_packages,
             escaping_imports=tuple(_escaping(source.files, root, in_repo)),
             dynamic_imports=tuple(s for f in source.files for s in _dynamic(f)),
         )

@@ -22,7 +22,7 @@ class CodeAccess:
         self._root = root
 
     def graph(self, root_package: str) -> CodeGraph:
-        source = self._source(root_package)
+        source = self.folder(root_package)
         sys.path.insert(0, str(source))
         importlib.invalidate_caches()
         try:
@@ -51,7 +51,7 @@ class CodeAccess:
         if not wanted:
             return {}
         loader = griffe.GriffeLoader(
-            search_paths=[str(self._source(root_package))], allow_inspection=False
+            search_paths=[str(self.folder(root_package))], allow_inspection=False
         )
         try:
             loader.load(root_package)
@@ -62,7 +62,8 @@ class CodeAccess:
             for m, package in wanted.items()
         }
 
-    def _source(self, root_package: str) -> Path:
+    def folder(self, root_package: str) -> Path:
+        """The folder that holds the root package: `src/` if it is there, else the repo root."""
         src = self._root / "src"
         return src if src.joinpath(*root_package.split(".")).is_dir() else self._root
 

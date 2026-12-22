@@ -5,9 +5,9 @@ from pathlib import Path
 from plumb.imports.contracts import ImportsReport, RulesReport
 from plumb.imports.lint_access import LintAccess
 from plumb.imports.rules_engine import ImportRulesEngine
-from plumb.imports.source_access import SourceAccess
 from plumb.inputs.contracts import PlumbError
 from plumb.inputs.service_layout_access import ServiceLayoutAccess
+from plumb.inputs.source_access import SourceAccess
 
 
 class ImportsManager:

@@ -11,7 +11,7 @@ layers (Client, Manager, Engine, ResourceAccess, Utility). Its design documents 
 | `plumb imports` | the import-direction check: its own rules, before the composition rules | every PR | an escaping or dynamic import (exit 1); a refusal for an unread file or an unplaced package (exit 2) |
 | `plumb check composition-rules` | the import-direction check: `plumb imports`, then lint-imports on the composition rules | every PR | what `plumb imports` reports, and imports the composition rules forbid (exit 1) |
 | `plumb check edge-rules` | the import-direction check: lint-imports on the edge rules | every PR (advisory until calibrated) | imports the edge rules forbid (exit 1) |
-| `plumb conformance <document>` | the conformance check | once per delivered map | a match, surplus or shortfall per finding, on three surfaces (exit 1 if any finding is not a match) |
+| `plumb conformance <document>` | the conformance check | once per delivered map | a match, surplus or shortfall per finding, on three surfaces (exit 1 if any finding is not a match); the same refusals as `plumb imports` (exit 2) |
 
 Exit codes for `plumb`: 0 ok; 1 a finding (a stale config, a forbidden import, a broken
 contract, or a conformance finding that is not a match); 2 a refusal: input the check can't
@@ -23,8 +23,11 @@ when the package lands. `plumb check` skips a contract whose protected modules a
 layout service package that is not in the import graph, and prints it as "not checked (not a
 finding)"; it drops a declared importer in such a package, which imports nothing. Any other
 missing module (a misnamed contract module) is not skipped: lint-imports stops on it.
-Conformance reports the service, and an edge to it, as Not checked and exits 0 if nothing else is
-found. The skip is safe because of the refusals, which both rules run first: a package built
+Conformance runs once per delivered map, where that state no longer holds: it reports a declared
+service with no package as a modules shortfall, and an edge to it as a call-edges shortfall
+(T2-D47 as amended 2026-12-21). The one exception is a stranded service (its `Introduced in`
+names a withdrawn increment): the document can't say it was built and its row can't be removed,
+so it is Not checked (T2-D16). The skip is safe because of the refusals, which both rules run first: a package built
 under a name the layout doesn't give is refused, not skipped. Only `composition-rules` reports
 escaping and dynamic imports.
 
@@ -61,15 +64,16 @@ a refusal (exit 2) in both `plumb` checks, and a Client no longer appears under 
 in the conformance report. The generated text does not change.
 From `v0.5.0`, the Action runs `plumb check`, and `composition-rules` runs `plumb imports` before
 `lint-imports` (see below); call `plumb check`, not raw `lint-imports`, outside the Action too. A
-contract whose protected package is not built yet is not checked (not a finding), and conformance
-reports such a service as Not checked, not as a modules shortfall. A tree
-with an unread file or an unplaced package is refused (exit 2), and an escaping or dynamic import
+contract whose protected package is not built yet is not checked (not a finding); conformance
+reports such a service as a modules shortfall unless it is stranded, as at `v0.4.0`. A tree
+with an unread file or an unplaced package is refused (exit 2) by `plumb check` and, from the
+same function, by `plumb conformance`, whose modules surface no longer reports an unplaced
+package as a surplus. An escaping or dynamic import
 fails the check (exit 1). `plumb imports` reads the root package only in the `python-path`
 folder: a target with its root package at the repo root sets `python-path: "."`, or the step
 refuses. `python-path` is now one folder, not a PYTHONPATH list: a value that names more than
 one (`src:gen`) is refused (exit 2). The dependencies are pinned exactly; Python's own version
-is not. The generated text does not change; the conformance report's reason for an unplaced
-package now starts "unplaced package".
+is not. The generated text does not change.
 
 Azure Pipelines: `ci/azure/plumb.yml`, a step template (untested; no Azure target yet). Set its
 `version` to the full commit SHA with the tag as a comment: `version: <SHA> # v0.5.0` (T2-D46).
@@ -184,7 +188,7 @@ the record and the Markdown is rendered from it. Per surface, the record has `fi
 
 | Surface | Match | Surplus | Shortfall |
 |---|---|---|---|
-| Modules | a declaring row whose package exists | a service package that no cleared or revising document declares; any other package under a layer package that is not an exemption or a grouping package | a declaring row with no layout entry |
+| Modules | a declaring row whose package exists | a service package that no cleared or revising document declares | a declaring row whose package is not built (unless the service is stranded), or with no layout entry |
 | Call edges | B is in A's `Calls` and A's code imports B | A's code imports B; B is not in A's `Calls` | B is in A's `Calls`; A's code doesn't import B, or B has no layout entry |
 | Operations | a Contracts row whose method has the declared name, Input and Output | a public method on a bound Protocol that no row declares; any public method of an unbound Protocol in the contract module | a Contracts row with no method of that name, or one whose types differ |
 
@@ -192,7 +196,8 @@ the record and the Markdown is rendered from it. Per surface, the record has `fi
   a layout service package (stop: a surplus if no cleared or revising document declares it), an
   exemption package from `[exemptions]` (stop), a grouping package, which is a proper ancestor
   of any package the layout places: a service, an exemption or the composition root (look inside
-  it; never a finding; T2-D22 (9) as amended 2026-12-21), or anything else (a surplus). What is
+  it; never a finding; T2-D22 (9) as amended 2026-12-21), or anything else, an unplaced package,
+  which is refused before any surface runs (the refusal `plumb check` runs). What is
   declared is one rule, shared with `plumb config` (T2-D22 (10)): a declaring row in a cleared
   or revising document. A revising document's body is its last cleared revision.
 - **Call edges** are read with grimp, for each declaring row A, from every module in A's
@@ -226,7 +231,9 @@ the record and the Markdown is rendered from it. Per surface, the record has `fi
   from an operation the document forgot.
 - **Not checked** is a record with its reason, never a finding and never a match: a service in
   the operations surface's population with no Contracts rows to compare; a declaring service whose
-  package is not found, on every surface (T2-D47), or that only one of the document and
+  package is not built, on the call-edges and operations surfaces, which have nothing to compare
+  (its modules shortfall is the verdict); a stranded service whose package is not built, and an
+  edge to it (T2-D16); or a service that only one of the document and
   the layout makes a Client (`plumb config` fails on that).
 - **Input errors (exit 2):** the document is not cleared; an operation name is not lowercase
   words separated by single spaces, or is not unique in its service; a declared contract has no

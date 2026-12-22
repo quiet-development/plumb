@@ -68,7 +68,11 @@ class DesignDocumentAccess:
             for dep in _list(row[5])
             if (m := CROSS_MAP.fullmatch(dep))
         }
-        rows = tuple(_service_row(row, touched, rel) for row in services)
+        # `r1, withdrawn r2`: a withdrawal is the only change to a published row's `Published`.
+        withdrawn = {
+            row[0] for row in increments if any(p.startswith("withdrawn") for p in _list(row[8]))
+        }
+        rows = tuple(_service_row(row, touched, withdrawn, rel) for row in services)
         named = {row.service for row in rows}
         for name in sorted(touched - named):
             _fail(rel, f"`Touches` names {name}, which has no Services row")
@@ -129,15 +133,17 @@ def _table(lines: list[str], heading: str, header: tuple[str, ...], rel: str) ->
     return rows
 
 
-def _service_row(cells: tuple, touched: set[str], rel: str) -> ServiceRow:
-    service, layer, _, _, calls = cells
+def _service_row(cells: tuple, touched: set[str], withdrawn: set[str], rel: str) -> ServiceRow:
+    service, layer, _, introduced_in, calls = cells
     if layer not in LAYERS:
         _fail(rel, f"{service}: Layer {layer!r} is not one of {', '.join(LAYERS)}")
     if service not in touched:
         return ServiceRow(service=service, layer=layer, calls=None)  # a referenced row
     if not calls:
         _fail(rel, f"{service}: a declaring row with a blank `Calls` (write `none`)")
-    return ServiceRow(service=service, layer=layer, calls=_calls(calls))
+    return ServiceRow(
+        service=service, layer=layer, calls=_calls(calls), stranded=introduced_in in withdrawn
+    )
 
 
 def _calls(cell: str) -> tuple[Call, ...]:

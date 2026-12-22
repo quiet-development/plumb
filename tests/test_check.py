@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from plumb.cli import main
+from plumb.conformance.surfaces_engine import STRANDED
 
 # make_target, make_document, lint are provided by tests/conftest.py
 
@@ -26,6 +27,7 @@ REFUNDS = (
     'contract = "sandbox.engines.refunds.contract"\n\n'
     '[services.RefundsEngine.contracts]\nRefundsEngine = "RefundsEngine"\n'
 )
+NOT_BUILT = "package sandbox.engines.refunds not built"
 BILLING = (
     '\n[services.BillingManager]\nlayer = "Manager"\npackage = "sandbox.managers.billing"\n'
     'contract = "sandbox.managers.billing.contract"\n\n'
@@ -158,26 +160,50 @@ def test_the_clean_tree_passes_both(make_target, capsys) -> None:
         assert "not checked" not in out
 
 
-def test_conformance_exits_0_when_its_only_output_is_not_checked(
+def test_conformance_reports_a_declared_service_never_built_as_a_shortfall(
     declared_not_built: Path, tmp_path: Path, capsys
 ) -> None:
+    """Juval (2026-12-21), T2-D47 amended: conformance runs on a delivered map, where a
+    declared service with no package is the shortfall it exists to catch. `plumb check` still
+    skips it (the test above); the verdict differs by checkpoint, the classification doesn't."""
     record_path = tmp_path / "record.json"
-    code, out = _run(
-        [
-            "conformance",
-            "docs/design/refunds.md",
-            "--root",
-            str(declared_not_built),
-            "--json",
-            str(record_path),
-        ],
-        capsys,
-    )
+    argv = ["conformance", "docs/design/refunds.md", "--root", str(declared_not_built)]
+    code, out = _run([*argv, "--json", str(record_path)], capsys)
+    assert code == 1, out
+    modules = json.loads(record_path.read_text())["surfaces"]["modules"]
+    assert {
+        (f["finding"], f["service"], f["subject"], f["detail"]) for f in modules["findings"]
+    } == {("shortfall", "RefundsEngine", "sandbox.engines.refunds", NOT_BUILT)}, out
+    assert modules["not_checked"] == []
+
+
+def _strand(root: Path) -> None:
+    """refunds.md: RefundsEngine is introduced by I1, and I1 is withdrawn (a stranded service)."""
+    doc = root / "docs/design/refunds.md"
+    lines = []
+    for line in doc.read_text().splitlines():
+        if line.startswith("| RefundsEngine | Engine |"):
+            line = "| RefundsEngine | Engine | | I1 | none |"
+        elif line.startswith("| I1 |"):
+            line = line.rstrip().removesuffix("|").rstrip() + " r1, withdrawn r2 |"
+        lines.append(line)
+    doc.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_a_stranded_service_never_built_is_not_checked(
+    declared_not_built: Path, tmp_path: Path, capsys
+) -> None:
+    """Its row can't be removed and the document can't say it was built (T2-D16): a shortfall
+    would be a red the planner can't clear. The one unbuilt service conformance doesn't fail."""
+    _strand(declared_not_built)
+    record_path = tmp_path / "record.json"
+    argv = ["conformance", "docs/design/refunds.md", "--root", str(declared_not_built)]
+    code, out = _run([*argv, "--json", str(record_path)], capsys)
     assert code == 0, out
-    record = json.loads(record_path.read_text())
-    for surface in record["surfaces"].values():
-        assert all(f["finding"] == "match" for f in surface["findings"]), out
-    assert {n["service"] for n in record["surfaces"]["modules"]["not_checked"]} == {"RefundsEngine"}
+    modules = json.loads(record_path.read_text())["surfaces"]["modules"]
+    assert [(n["service"], n["reason"]) for n in modules["not_checked"]] == [
+        ("RefundsEngine", f"{NOT_BUILT}; {STRANDED}")
+    ], out
 
 
 # The review of 67a5ace.
@@ -222,10 +248,8 @@ def test_edge_rules_print_no_import_finding(make_target, capsys) -> None:
     assert "dynamic import" not in out
 
 
-def test_an_edge_to_a_callee_not_built_is_not_checked(
-    declared_not_built: Path, tmp_path: Path, capsys
-) -> None:
-    doc = declared_not_built / "docs/design/skeleton.md"
+def _call_refunds(root: Path) -> None:
+    doc = root / "docs/design/skeleton.md"
     doc.write_text(
         doc.read_text()
         .replace(
@@ -239,12 +263,36 @@ def test_an_edge_to_a_callee_not_built_is_not_checked(
         ),
         encoding="utf-8",
     )
+
+
+def _call_edges(root: Path, tmp_path: Path, capsys) -> tuple[int, dict, str]:
     record_path = tmp_path / "skeleton.json"
-    argv = ["conformance", "docs/design/skeleton.md", "--root", str(declared_not_built)]
+    argv = ["conformance", "docs/design/skeleton.md", "--root", str(root)]
     code, out = _run([*argv, "--json", str(record_path)], capsys)
-    assert code == 0, out
-    edges = json.loads(record_path.read_text())["surfaces"]["call_edges"]
-    assert any("RefundsEngine" in n["reason"] for n in edges["not_checked"]), out
+    return code, json.loads(record_path.read_text())["surfaces"]["call_edges"], out
+
+
+def test_an_edge_to_a_callee_never_built_is_a_shortfall(
+    declared_not_built: Path, tmp_path: Path, capsys
+) -> None:
+    _call_refunds(declared_not_built)
+    code, edges, out = _call_edges(declared_not_built, tmp_path, capsys)
+    assert code == 1, out
+    assert ("shortfall", "OrderingManager", "RefundsEngine") in {
+        (f["finding"], f["service"], f["subject"]) for f in edges["findings"]
+    }, out
+
+
+def test_an_edge_to_a_stranded_callee_never_built_is_not_checked(
+    declared_not_built: Path, tmp_path: Path, capsys
+) -> None:
+    _call_refunds(declared_not_built)
+    _strand(declared_not_built)
+    _, edges, out = _call_edges(declared_not_built, tmp_path, capsys)
+    assert not any(f["subject"] == "RefundsEngine" for f in edges["findings"]), out
+    assert [n["reason"] for n in edges["not_checked"]] == [
+        f"calls RefundsEngine: {NOT_BUILT}; {STRANDED}"
+    ], out
 
 
 # The review of c5f8b6c: the rule, not the cases. lint-imports gets only modules in the graph.

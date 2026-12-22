@@ -11,8 +11,7 @@ from pathlib import Path
 
 import grimp
 
-from plumb.imports.contracts import NamedFile, Source, SourceFile
-from plumb.inputs.contracts import PlumbError
+from plumb.inputs.contracts import NamedFile, PlumbError, Source, SourceFile
 
 
 class SourceAccess:

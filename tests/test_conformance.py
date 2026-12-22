@@ -125,13 +125,13 @@ def test_seeded_defects_are_reported_exactly(make_target: Target) -> None:
         ("call_edges", "surplus", "PricingEngine", "Clock"),
         ("call_edges", "shortfall", "OrderingManager", "OrderAccess"),
         ("operations", "surplus", "OrderingManager", "Ordering.cancel_an_order"),
+        ("modules", "shortfall", "ShippingAccess", "sandbox.access.shipping"),
         ("operations", "surplus", "OrderingManager", "Auditing.audit_an_order"),
     }
     assert _not_checked(record) == {
         ("operations", "Clock", NO_ROWS),
         ("operations", "ShippingAccess", NO_ROWS),
-        ("call_edges", "ShippingAccess", "package sandbox.access.shipping not found"),
-        ("modules", "ShippingAccess", "package sandbox.access.shipping not found"),
+        ("call_edges", "ShippingAccess", "package sandbox.access.shipping not built"),
     }
 
 
@@ -266,11 +266,46 @@ def test_an_undeclared_service_package_is_a_surplus(make_target: Target) -> None
     root = make_target()
     (root / SRC / "engines" / "tax").mkdir()
     (root / SRC / "engines" / "tax" / "__init__.py").write_text("")
+    _append(
+        root,
+        "service-layout.toml",
+        '\n[services.TaxEngine]\nlayer = "Engine"\npackage = "sandbox.engines.tax"\n'
+        'contract = "sandbox.engines.tax.contract"\n',
+    )
 
     code, record = _check(root)
 
     assert code == 1
-    assert _not_matches(record) == {("modules", "surplus", None, "sandbox.engines.tax")}
+    assert _not_matches(record) == {("modules", "surplus", "TaxEngine", "sandbox.engines.tax")}
+
+
+def test_an_unplaced_package_is_a_refusal(make_target: Target, capsys) -> None:
+    """Juval (2026-12-21): conformance runs `plumb check`'s refusals, from the same function,
+    before it classifies anything. At v0.5.0's first cut it was a modules surplus."""
+    root = make_target()
+    (root / SRC / "engines" / "tax").mkdir()
+    (root / SRC / "engines" / "tax" / "__init__.py").write_text("")
+
+    code, _ = _check(root)
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "refusal: the conformance check can't evaluate this tree" in err
+    assert "unplaced package sandbox.engines.tax" in err
+
+
+def test_an_unread_file_is_a_refusal_not_a_service_never_built(make_target: Target, capsys):
+    """A service's folder written with no `__init__.py`: grimp skips it, so without the
+    refusal conformance would call the service not built, for the wrong reason."""
+    root = make_target()
+    folder = root / SRC / "access" / "shipping"
+    folder.mkdir()
+    (folder / "access.py").write_text("X = 1\n")
+
+    code, _ = _check(root)
+
+    assert code == 2
+    assert "unread file src/sandbox/access/shipping/access.py" in capsys.readouterr().err
 
 
 def test_an_unbound_declared_contract_is_an_input_error(make_target: Target) -> None:
@@ -393,7 +428,7 @@ def test_8_a_protocol_from_another_service_is_a_shortfall(make_target: Target) -
 
 
 def test_9_a_grouping_package_is_scanned_not_reported(
-    make_target: Target, make_document: Callable[..., Path]
+    make_target: Target, make_document: Callable[..., Path], capsys
 ) -> None:
     root = make_target()
     _package(root, "sandbox.engines.group.quoting")
@@ -406,10 +441,10 @@ def test_9_a_grouping_package_is_scanned_not_reported(
     )
     make_document(root, "quoting", [("Quoting", "Engine", "none")], [("I1", "Quoting", "", "r1")])
 
-    code, record = _check(root)
+    code, _ = _check(root)
 
-    assert code == 1
-    assert _not_matches(record) == {("modules", "surplus", None, "sandbox.engines.group.helpers")}
+    assert code == 2
+    assert "unplaced package sandbox.engines.group.helpers" in capsys.readouterr().err
 
 
 def test_3_an_exemption_package_under_a_layer_is_not_a_surplus(make_target: Target) -> None:

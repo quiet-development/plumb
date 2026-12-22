@@ -50,7 +50,7 @@ layers = [
     "plumb.cli",
     "plumb.config.manager | plumb.conformance.manager | plumb.imports.manager",
     "plumb.config.declaration_engine | plumb.config.rules_engine | plumb.conformance.surfaces_engine | plumb.conformance.report_engine | plumb.imports.rules_engine",
-    "plumb.inputs.design_document_access | plumb.inputs.service_layout_access | plumb.config.config_file_access | plumb.conformance.code_access | plumb.imports.source_access | plumb.imports.lint_access",
+    "plumb.inputs.design_document_access | plumb.inputs.service_layout_access | plumb.config.config_file_access | plumb.conformance.code_access | plumb.inputs.source_access | plumb.imports.lint_access",
     "plumb.config.contracts | plumb.conformance.contracts | plumb.imports.contracts",
     "plumb.inputs.contracts",
 ]
