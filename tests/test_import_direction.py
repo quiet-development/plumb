@@ -491,3 +491,12 @@ def test_a_python_path_of_more_than_one_folder_is_a_refusal(make_target, capsys)
     code = main(["check", "composition-rules", "--root", str(root), "--python-path", "src:gen"])
     assert code == REFUSAL
     assert "python-path 'src:gen': one folder" in capsys.readouterr().err
+
+
+def test_a_relative_import_above_the_top_level_package_names_nothing(make_target, capsys) -> None:
+    """Python refuses it at import time, so it names no file and is not escaping."""
+    root = make_target()
+    (root / "src/helpers.py").write_text("X = 1\n")
+    _apply(root, {ENGINE: "from .... import helpers\n"})
+    code, out = _step(root, capsys)
+    assert code == 0, out

@@ -373,3 +373,15 @@ def test_a_dotted_root_s_sibling_is_outside_it(dotted_root: Path, capsys) -> Non
     assert code == 1, out
     assert "`company.other` names `src/company/other.py`" in out, out
     assert "`company.sandbox.engines.pricing.contract`" not in out, out
+
+
+def test_a_relative_import_past_a_dotted_root_is_escaping(dotted_root: Path, capsys) -> None:
+    """`from .... import other` in engines/pricing climbs to `company`, a namespace sibling;
+    grimp drops it as external, so only the escaping-import rule can see it."""
+    (dotted_root / "src/company/other.py").write_text("X = 1\n")
+    engine = dotted_root / "src/company/sandbox/engines/pricing/engine.py"
+    engine.write_text(engine.read_text() + "from .... import other\nfrom . import contract\n")
+    code, out = _check(dotted_root, "composition-rules", capsys)
+    assert code == 1, out
+    assert "`company` names `src/company/other.py`" in out, out
+    assert out.count("escaping import:") == 1, out

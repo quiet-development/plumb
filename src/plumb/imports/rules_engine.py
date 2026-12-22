@@ -29,9 +29,7 @@ DYNAMIC = frozenset(
 class ImportRulesEngine:
     def candidate_names(self, source: Source) -> frozenset[str]:
         """Every dotted name an absolute import in the package could name a file by."""
-        return frozenset(
-            name for f in source.files for _, names in _absolute(f.tree) for name in names
-        )
+        return frozenset(name for f in source.files for _, names in _absolute(f) for name in names)
 
     def report(
         self, layout: ServiceLayout, source: Source, in_repo: dict[str, NamedFile]
@@ -111,15 +109,31 @@ def _under_module(module: str, package: str) -> bool:
     return module == package or module.startswith(f"{package}.")
 
 
-def _absolute(tree: ast.Module) -> Iterator[tuple[int, tuple[str, ...]]]:
-    """Each absolute import, with the names to try in order: for `from a.b import c`, `a.b.c`
-    then `a.b` (T2-D43)."""
-    for node in ast.walk(tree):
+def _absolute(f: SourceFile) -> Iterator[tuple[int, tuple[str, ...]]]:
+    """Each import as absolute names, with the names to try in order: for `from a.b import c`,
+    `a.b.c` then `a.b` (T2-D43). A relative import is resolved against the file's module, as
+    Python does: under a dotted root it can climb into a namespace sibling. One that climbs
+    above the top-level package fails at import time, so it names nothing."""
+    for node in ast.walk(f.tree):
         if isinstance(node, ast.Import):
             yield from ((node.lineno, (a.name,)) for a in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            members = tuple(f"{node.module}.{a.name}" for a in node.names if a.name != "*")
-            yield node.lineno, (*members, node.module)
+        elif isinstance(node, ast.ImportFrom):
+            base = _from_base(f, node)
+            if base:
+                members = tuple(f"{base}.{a.name}" for a in node.names if a.name != "*")
+                yield node.lineno, (*members, base)
+
+
+def _from_base(f: SourceFile, node: ast.ImportFrom) -> str | None:
+    """The absolute module a `from` import reads from, or None if it can't be resolved."""
+    if node.level == 0:
+        return node.module
+    is_package = f.path == "__init__.py" or f.path.endswith("/__init__.py")
+    parts = f.module.split(".") if is_package else f.module.split(".")[:-1]
+    if node.level - 1 >= len(parts):
+        return None
+    base = ".".join(parts[: len(parts) - (node.level - 1)])
+    return f"{base}.{node.module}" if node.module else base
 
 
 def _under(path: str, folder: str) -> bool:
@@ -130,7 +144,7 @@ def _escaping(
     files: Iterable[SourceFile], root: str, package_dir: str, in_repo: dict[str, NamedFile]
 ) -> Iterator[Site]:
     for f in files:
-        for line, names in sorted(_absolute(f.tree)):
+        for line, names in sorted(_absolute(f)):
             if _under_module(names[-1], root):
                 continue
             outside = (
