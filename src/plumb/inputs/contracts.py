@@ -153,7 +153,7 @@ def place_packages(layout: ServiceLayout, modules: Iterable[str]) -> Partition:
 class SourceFile:
     path: str  # from the target repo root, `/`-separated
     module: str  # the module name its place under the python path gives it
-    tree: ast.Module
+    tree: ast.Module | None  # None when read for the refusals only, which need no parse
 
 
 @dataclass(frozen=True, slots=True)

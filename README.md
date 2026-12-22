@@ -73,9 +73,10 @@ fails the check (exit 1). `plumb imports` reads the root package only in the `py
 folder: a target with its root package at the repo root sets `python-path: "."`, or the step
 refuses. `python-path` is now one folder, not a PYTHONPATH list: a value that names more than
 one (`src:gen`) is refused (exit 2). The dependencies are pinned exactly; Python's own version
-is not. Known gap: `plumb imports` parses the target with the Python plumb runs on (in the
-Action, `uvx` takes the runner image's default and ignores `.python-version`), so a file that
-uses syntax newer than that Python is refused (exit 2), though lint-imports alone reads it. The
+is not. Known gap: `plumb imports` (so `composition-rules`) parses the target with the Python plumb
+runs on (in the Action, `uvx` takes the runner image's default and ignores `.python-version`),
+so a file that uses syntax newer than that Python is refused (exit 2), though lint-imports alone
+reads it. `edge-rules` and `plumb conformance` need no parse and read it as at `v0.4.0`. The
 message names plumb's Python; run plumb on the target's (`uvx --python <version>`). An Action
 input for the target's Python is queued before the first target that needs it. The generated text does not change.
 

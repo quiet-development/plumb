@@ -32,16 +32,22 @@ class ImportRulesEngine:
         return frozenset(name for f in source.files for _, names in _absolute(f) for name in names)
 
     def report(
-        self, layout: ServiceLayout, source: Source, in_repo: dict[str, NamedFile]
+        self,
+        layout: ServiceLayout,
+        source: Source,
+        in_repo: dict[str, NamedFile],
+        *,
+        findings: bool = True,
     ) -> ImportsReport:
+        """With `findings=False`, the refusals only, on a source read without parsing."""
         root = layout.root_package
         refused = refusals(layout, source)
         return ImportsReport(
             package_dir=source.package_dir,
             unread_files=refused.unread_files,
             unplaced_packages=refused.unplaced_packages,
-            escaping_imports=tuple(_escaping(source.files, root, in_repo)),
-            dynamic_imports=tuple(s for f in source.files for s in _dynamic(f)),
+            escaping_imports=tuple(_escaping(source.files, root, in_repo)) if findings else (),
+            dynamic_imports=tuple(s for f in source.files for s in _dynamic(f)) if findings else (),
         )
 
     def runnable(
@@ -113,6 +119,7 @@ def _absolute(f: SourceFile) -> Iterator[tuple[int, tuple[str, ...]]]:
     `a.b.c` then `a.b` (T2-D43). A relative import is resolved against the file's module, as
     Python does: under a dotted root it can climb into a namespace sibling. One that climbs
     above the top-level package fails at import time, so it names nothing."""
+    assert f.tree is not None, "read with parse=True for the findings"
     for node in ast.walk(f.tree):
         if isinstance(node, ast.Import):
             yield from ((node.lineno, (a.name,)) for a in node.names)
@@ -153,6 +160,7 @@ def _escaping(
 
 def _dynamic(f: SourceFile) -> Iterator[Site]:
     """Each reference to a named dynamic-import callable, through any import alias."""
+    assert f.tree is not None, "read with parse=True for the findings"
     bound = {"__import__": "__import__"}
     for node in ast.walk(f.tree):
         if isinstance(node, ast.Import):

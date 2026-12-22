@@ -21,15 +21,15 @@ class ImportsManager:
         """`plumb imports`: run in the import-direction step, before lint-imports. With
         `findings=False`, the refusals only: no escaping-import walk."""
         layout = self._layout.read()
-        source = self._source.read(layout.root_package)
+        source = self._source.read(layout.root_package, parse=findings)
         names = self._rules.candidate_names(source) if findings else frozenset()
         in_repo = self._source.in_repo(names)
-        return self._rules.report(layout, source, in_repo)
+        return self._rules.report(layout, source, in_repo, findings=findings)
 
     def lint(self, config_file: str) -> RulesReport:
         """`plumb check`: lint-imports on one config, skipping what the tree can't have (T2-D47)."""
         layout = self._layout.read()
-        source = self._source.read(layout.root_package)
+        source = self._source.read(layout.root_package, parse=False)
         config, skipped, missing = self._rules.runnable(
             self._lint.read(config_file), layout, source.graph_modules
         )

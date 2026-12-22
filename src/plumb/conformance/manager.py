@@ -29,7 +29,7 @@ class ConformanceManager:
         # The same reading step and refusals as `plumb check` (Juval, 2026-12-21): a tree with
         # an unread file or an unplaced package can't be classified, so nothing is.
         source = SourceAccess(self._root, str(self._code.folder(layout.root_package)))
-        refused = refusals(layout, source.read(layout.root_package))
+        refused = refusals(layout, source.read(layout.root_package, parse=False))
         if refused:
             raise PlumbError(
                 "refusal: the conformance check can't evaluate this tree\n"

@@ -9,6 +9,7 @@ absent and reports it as not checked (not a finding). At `v0.4.0`, lint-imports 
 import json
 import re
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -489,3 +490,25 @@ def test_an_exemption_below_a_non_service_folder_is_placed(make_target, capsys) 
     code, out = _check(root, "composition-rules", capsys)
     assert code == 2, out
     assert "unplaced package sandbox.engines.common.other" in out, out
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 14), reason="needs a Python older than 3.14's syntax")
+def test_newer_syntax_is_refused_only_where_plumb_must_parse(make_target, tmp_path, capsys):
+    """The fourth review of plumb #7: `except A, B:` (3.14) on an older plumb. grimp's own parser
+    reads it, so edge-rules and conformance, which need only paths and the graph, run as at
+    v0.4.0; composition-rules, whose escaping and dynamic imports need the parse, refuses."""
+    root = make_target()
+    engine = root / "src/sandbox/engines/pricing/engine.py"
+    engine.write_text(
+        engine.read_text() + "\n\ndef _e():\n    try:\n        pass\n"
+        "    except ValueError, TypeError:\n        pass\n"
+    )
+    code, out = _check(root, "edge-rules", capsys)
+    assert code == 0, out
+    record = tmp_path / "record.json"
+    argv = ["conformance", "docs/design/skeleton.md", "--root", str(root), "--json", str(record)]
+    code, out = _run(argv, capsys)
+    assert code == 0, out
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 2, out
+    assert "can't parse it with Python" in out, out

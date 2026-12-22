@@ -21,7 +21,10 @@ class SourceAccess:
         self._root = root
         self._path = (root / python_path).resolve()
 
-    def read(self, root_package: str) -> Source:
+    def read(self, root_package: str, *, parse: bool) -> Source:
+        """The package's files and grimp's graph. `parse` only for the findings: the refusals
+        need paths, module names and the graph, and grimp's own parser reads newer syntax than
+        an older `ast` (the fourth review of plumb #7)."""
         # A dotted root (a namespace portion, `company.sandbox`) is a folder per segment.
         package_dir = self._path.joinpath(*root_package.split("."))
         if not package_dir.is_dir():
@@ -46,7 +49,9 @@ class SourceAccess:
         if root_package in sys.modules or getattr(sys.modules.get(top), "__file__", None):
             raise PlumbError(f"{top}: plumb has a module of that name loaded; rename it")
         files = tuple(
-            self._file(f) for f in sorted(package_dir.rglob("*.py")) if "__pycache__" not in f.parts
+            self._file(f, parse)
+            for f in sorted(package_dir.rglob("*.py"))
+            if "__pycache__" not in f.parts
         )
         return Source(self._rel(package_dir), files, self._graph(root_package))
 
@@ -80,7 +85,7 @@ class SourceAccess:
         parts = path.resolve().relative_to(self._path).with_suffix("").parts
         return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
-    def _file(self, path: Path) -> SourceFile:
+    def _file(self, path: Path, parse: bool) -> SourceFile:
         relative = path.relative_to(self._path).with_suffix("")
         parts = relative.parts[:-1] if relative.name == "__init__" else relative.parts
         try:
@@ -90,6 +95,8 @@ class SourceAccess:
             # the walk's own reads. The path is shown as listed: a link's target may not exist.
             shown = (Path(self._rel(self._path)) / path.relative_to(self._path)).as_posix()
             raise PlumbError(f"{shown}: can't read it: {exc.strerror}") from None
+        if not parse:
+            return SourceFile(self._rel(path), ".".join(parts), None)
         try:
             tree = ast.parse(data, filename=str(path))
         except SyntaxError as exc:
