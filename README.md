@@ -73,7 +73,11 @@ fails the check (exit 1). `plumb imports` reads the root package only in the `py
 folder: a target with its root package at the repo root sets `python-path: "."`, or the step
 refuses. `python-path` is now one folder, not a PYTHONPATH list: a value that names more than
 one (`src:gen`) is refused (exit 2). The dependencies are pinned exactly; Python's own version
-is not. The generated text does not change.
+is not. Known gap: `plumb imports` parses the target with the Python plumb runs on (in the
+Action, `uvx` takes the runner image's default and ignores `.python-version`), so a file that
+uses syntax newer than that Python is refused (exit 2), though lint-imports alone reads it. The
+message names plumb's Python; run plumb on the target's (`uvx --python <version>`). An Action
+input for the target's Python is queued before the first target that needs it. The generated text does not change.
 
 Azure Pipelines: `ci/azure/plumb.yml`, a step template (untested; no Azure target yet). Set its
 `version` to the full commit SHA with the tag as a comment: `version: <SHA> # v0.5.0` (T2-D46).

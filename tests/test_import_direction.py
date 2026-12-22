@@ -519,3 +519,18 @@ def test_a_relative_import_above_the_top_level_package_names_nothing(make_target
     _apply(root, {ENGINE: "from .... import helpers\n"})
     code, out = _step(root, capsys)
     assert code == 0, out
+
+
+def test_a_file_plumb_s_python_can_t_parse_names_that_python(make_target, capsys) -> None:
+    """The third review of plumb #7: newer syntax on an older runner is refused; the message
+    says which Python plumb ran on and how to run it on the target's (Juval, 2026-12-21)."""
+    import sys
+
+    root = make_target()
+    _apply(root, {ENGINE: "def broken(:\n"})
+    code = main(["imports", "--root", str(root), "--python-path", "src"])
+    assert code == REFUSAL
+    err = capsys.readouterr().err
+    python = f"{sys.version_info.major}.{sys.version_info.minor}"
+    assert f"can't parse it with Python {python}, the Python plumb runs on" in err, err
+    assert "uvx --python <version>" in err, err

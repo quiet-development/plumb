@@ -96,7 +96,16 @@ class SourceAccess:
             raise PlumbError(f"{shown}: can't read it: {exc.strerror}") from None
         try:
             tree = ast.parse(data, filename=str(path))
-        except (SyntaxError, ValueError) as exc:
+        except SyntaxError as exc:
+            # The target's Python is a volatility plumb doesn't pin yet (Juval, 2026-12-21): a
+            # file valid on a newer Python fails here, though grimp's own parser reads it.
+            python = f"{sys.version_info.major}.{sys.version_info.minor}"
+            raise PlumbError(
+                f"{self._rel(path)}: can't parse it with Python {python}, the Python plumb runs "
+                f"on: {exc}. If the file is valid on the target's Python, that Python is newer: "
+                "run plumb on it (`uvx --python <version> --from <plumb> plumb ...`)"
+            ) from exc
+        except ValueError as exc:
             raise PlumbError(f"{self._rel(path)}: can't parse it: {exc}") from exc
         return SourceFile(self._rel(path), ".".join(parts), tree)
 
