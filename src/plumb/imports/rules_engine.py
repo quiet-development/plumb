@@ -41,7 +41,7 @@ class ImportRulesEngine:
                 f.path for f in source.files if f.module not in source.graph_modules
             ),
             unplaced_packages=place_packages(layout, source.graph_modules).unplaced,
-            escaping_imports=tuple(_escaping(source.files, root, source.package_dir, in_repo)),
+            escaping_imports=tuple(_escaping(source.files, root, in_repo)),
             dynamic_imports=tuple(s for f in source.files for s in _dynamic(f)),
         )
 
@@ -136,21 +136,18 @@ def _from_base(f: SourceFile, node: ast.ImportFrom) -> str | None:
     return f"{base}.{node.module}" if node.module else base
 
 
-def _under(path: str, folder: str) -> bool:
-    return path == folder or path.startswith(f"{folder}/")
-
-
 def _escaping(
-    files: Iterable[SourceFile], root: str, package_dir: str, in_repo: dict[str, NamedFile]
+    files: Iterable[SourceFile], root: str, in_repo: dict[str, NamedFile]
 ) -> Iterator[Site]:
     for f in files:
         for line, names in sorted(_absolute(f)):
             if _under_module(names[-1], root):
                 continue
-            outside = (
-                n for n in names if n in in_repo and not _under(in_repo[n].path, package_dir)
-            )
-            hit = next(outside, None)
+            # T2-D43 as restated (2026-12-21): a name outside the root package that names any
+            # file in the repository, inside the target's package or not. lint-imports reads
+            # only names under the root; `src.sandbox.x` loads the same file under another one.
+            named = (n for n in names if not _under_module(n, root) and n in in_repo)
+            hit = next(named, None)
             if hit:
                 yield Site(f.path, line, names[-1], in_repo[hit])
 

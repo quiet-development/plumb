@@ -27,6 +27,7 @@ class NamedFile:
     path: str
     bare_name: str = ""  # the name's part that reached the first folder with no `__init__.py`
     bare_folder: str = ""  # that folder, from the repo root; "" if the walk crossed none
+    module: str = ""  # the file's name read from the python-path folder; "" if outside it
 
 
 @dataclass(frozen=True, slots=True)

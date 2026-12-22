@@ -157,6 +157,12 @@ def _escaping_line(package_dir: str, site: Site) -> str:
     when the walk crossed a folder with no `__init__.py`, and never "add `__init__.py`"."""
     named = site.names
     assert named is not None
+    if named.path == package_dir or named.path.startswith(f"{package_dir}/"):
+        return (
+            f"escaping import: `{site.path}:{site.line}` `{site.name}` names `{named.path}`, "
+            f"inside `{package_dir}/` by a name lint-imports doesn't read (a forbidden import; "
+            f"no exemption allows it). Import it as `{named.module}`."
+        )
     line = (
         f"escaping import: `{site.path}:{site.line}` `{site.name}` names `{named.path}`, "
         f"outside `{package_dir}/` (a forbidden import; no exemption allows it)."

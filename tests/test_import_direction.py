@@ -355,12 +355,20 @@ def test_no_code_path_reads_installed_package_metadata() -> None:
 # The first review of the T2-D43 walk (4e7aa4d): each case below failed on that commit.
 
 
-def test_a_name_that_reaches_the_package_itself_is_not_escaping(make_target, capsys) -> None:
-    """From the repo root the walk crosses `src/` and lands inside the target's package."""
+def test_a_name_that_reaches_the_package_by_another_name_is_escaping(make_target, capsys) -> None:
+    """T2-D43 as restated (2026-12-21): from the repo root the walk crosses `src/` and lands
+    inside the target's package. Python loads it a second time as `src.sandbox...`, which
+    lint-imports reads as an external package, so a Client could reach an Engine unseen."""
     root = make_target()
     _apply(root, {ENGINE: "from src.sandbox.access.orders import access\n"})
     code, out = _step(root, capsys)
-    assert code == 0, out
+    assert code == FINDING, out
+    assert (
+        "`src.sandbox.access.orders` names `src/sandbox/access/orders/access.py`, inside "
+        "`src/sandbox/` by a name lint-imports doesn't read" in out
+    ), out
+    assert "Import it as `sandbox.access.orders.access`." in out, out
+    assert out.count("escaping import:") == 1, out
 
 
 def test_a_folder_linked_from_outside_the_repo_names_no_file(
@@ -434,7 +442,9 @@ def test_a_folder_plumb_cannot_read_is_a_refusal(make_target, capsys) -> None:
 
 def test_a_later_name_in_one_statement_is_still_checked(make_target, capsys) -> None:
     root = make_target()
-    _apply(root, {"src/helpers.py": "X = 1\n", ENGINE: "from src import sandbox, helpers\n"})
+    # `src.missing` names no file; `src.sandbox` would now be escaping itself (T2-D43 as
+    # restated 2026-12-21), which would hide whether the later name is read.
+    _apply(root, {"src/helpers.py": "X = 1\n", ENGINE: "from src import missing, helpers\n"})
     code, out = _step(root, capsys)
     assert code == FINDING, out
     assert "names `src/helpers.py`" in out, out

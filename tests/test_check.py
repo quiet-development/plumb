@@ -399,3 +399,22 @@ def test_a_dotted_root_under_a_regular_package_is_refused_before_its_code_runs(
         assert code == 2, out
         assert "company is a regular package (src/company/__init__.py)" in out, out
     assert not ran.exists()
+
+
+def test_a_client_reaching_an_engine_through_src_is_an_escaping_import(make_target, capsys) -> None:
+    """The third review of plumb #7: lint-imports reads `src.sandbox...` as external, so only
+    the escaping-import rule sees it; composition-rules reports it, edge-rules does not."""
+    root = make_target()
+    console = next((root / "src/sandbox/clients/console").glob("*.py"))
+    console.write_text(console.read_text() + "from src.sandbox.engines.pricing import engine\n")
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 1, out
+    assert "Import it as `sandbox.engines.pricing.engine`." in out, out
+
+
+def test_a_relative_import_of_a_dotted_root_itself_is_not_escaping(dotted_root: Path, capsys):
+    """`from .... import sandbox` names `company.sandbox`, the root package: not escaping."""
+    engine = dotted_root / "src/company/sandbox/engines/pricing/engine.py"
+    engine.write_text(engine.read_text() + "from .... import sandbox\n")
+    code, out = _check(dotted_root, "composition-rules", capsys)
+    assert code == 0, out

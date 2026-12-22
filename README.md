@@ -90,18 +90,21 @@ is the service layout's `root_package`, in the `python-path` folder.
 - **Unplaced package** (a refusal): a package under a layer that the service layout places as no
   service, exemption or grouping package. The conformance check reports the same package as a
   surplus; both call one function, `place_packages`, whose fourth group is `unplaced`.
-- **Escaping import** (a forbidden import): an import in the target's package whose dotted name,
-  read folder by folder from the `python-path` folder or the repository root (with or without
-  `__init__.py`), names a file in the repository outside that package, whatever Python would load
-  at run time. A name that ends at a folder with no `__init__.py` names no file and is not one.
-  An import names a file when the walk reaches `name.py`, or a folder's `__init__.py`, at any
-  segment. For `from a.b import c`, plumb tries `a.b.c`, then `a.b`. The walk matches each
-  segment in its own case, walks a folder before a `name.py` beside it, and doesn't follow a link
-  out of the repository; a file inside the target's package is not outside it. A standard-library name gets
-  no exception, and an installed package of the same name is not an exemption: plumb reads only
-  the repository tree. The message names the file; when the walk crossed a folder with no
-  `__init__.py`, it says to rename that folder or fix the import. Adding `__init__.py` does not
-  fix it (T2-D43).
+- **Escaping import** (a forbidden import): an import in the target's package whose dotted name
+  is not under the root package and, read folder by folder from the `python-path` folder or the
+  repository root (with or without `__init__.py`), names a file in the repository, whatever
+  Python would load at run time. Where the file sits doesn't matter: `src.sandbox.x` names a file
+  inside the target's package by a name lint-imports doesn't read, and Python loads it a second
+  time under that name. A relative import is read as the absolute name Python gives it. A name
+  that ends at a folder with no `__init__.py` names no file and is not one. An import names a
+  file when the walk reaches `name.py`, or a folder's `__init__.py`, at any segment. For
+  `from a.b import c`, plumb tries `a.b.c`, then `a.b`. The walk matches each segment in its own
+  case, walks a folder before a `name.py` beside it, and doesn't follow a link out of the
+  repository. A standard-library name gets no exception, and an installed package of the same
+  name is not an exemption: plumb reads only the repository tree. The message names the file;
+  for a file inside the target's package it gives the name to import it by, and when the walk
+  crossed a folder with no `__init__.py`, it says to rename that folder or fix the import. Adding
+  `__init__.py` does not fix it (T2-D43, as restated 2026-12-21).
 - **Dynamic import** (a forbidden import): an import in the target's package made by a call
   (`importlib.import_module`, `__import__`, an `importlib.util` loader) rather than an import
   statement. Only these named forms are found; `getattr(importlib, name)` gets past them.

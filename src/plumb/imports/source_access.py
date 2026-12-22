@@ -73,9 +73,17 @@ class SourceAccess:
                         if bare
                         else "",
                         self._rel(bare) if bare else "",
+                        self._module(path),
                     )
                     break
         return found
+
+    def _module(self, path: Path) -> str:
+        """The name a file has read from the python-path folder, or "" if it is outside it."""
+        if not path.resolve().is_relative_to(self._path):
+            return ""
+        parts = path.resolve().relative_to(self._path).with_suffix("").parts
+        return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
     def _file(self, path: Path) -> SourceFile:
         relative = path.relative_to(self._path).with_suffix("")
