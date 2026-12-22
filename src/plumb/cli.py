@@ -7,6 +7,7 @@ checked is not a finding (T2-D47).
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -53,6 +54,15 @@ def main(argv: list[str] | None = None) -> int:
         "--python-path", default="src", help="the root package's folder, relative to --root"
     )
     args = parser.parse_args(argv)
+    if args.command in ("check", "imports") and os.pathsep in args.python_path:
+        # Until v0.5.0 the input was lint-imports' PYTHONPATH, which may list folders. Only the
+        # input is checked: a folder plumb finds itself (conformance) may hold `:` in its path.
+        print(
+            f"plumb: python-path {args.python_path!r}: one folder, the one that holds the root "
+            "package; plumb sets lint-imports' PYTHONPATH from it",
+            file=sys.stderr,
+        )
+        return 2
     if args.command == "check":
         return _check(args.root.resolve(), args.python_path, args.rules)
     if args.command == "imports":

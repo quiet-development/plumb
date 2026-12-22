@@ -712,3 +712,16 @@ def test_33_a_document_that_makes_a_layout_manager_a_client_is_not_checked(
 
     reason = "a Client in this design document; service-layout.toml makes it a Manager"
     assert _not_checked(record) == {("operations", "OrderingManager", reason)}
+
+
+def test_a_target_whose_path_holds_a_colon_is_read(tmp_path: Path) -> None:
+    """The fourth review of plumb #7: the one-folder check is on the `--python-path` input, not
+    on the folder conformance finds itself, whose absolute path may hold `:`."""
+    import shutil
+
+    from tests.conftest import TARGET
+
+    root = tmp_path / "work:2026" / "target"
+    shutil.copytree(TARGET, root)
+    code, _ = _check(root)
+    assert code == 0

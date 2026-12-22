@@ -16,12 +16,8 @@ from plumb.inputs.contracts import NamedFile, PlumbError, Source, SourceFile
 
 class SourceAccess:
     def __init__(self, root: Path, python_path: str) -> None:
-        if os.pathsep in python_path:
-            # Until v0.5.0 the input was lint-imports' PYTHONPATH, which may list folders.
-            raise PlumbError(
-                f"python-path {python_path!r}: one folder, the one that holds the root package; "
-                "plumb sets lint-imports' PYTHONPATH from it"
-            )
+        """`python_path` is one folder, relative to `root` or absolute; the CLI refuses a
+        `--python-path` that lists more than one."""
         self._root = root
         self._path = (root / python_path).resolve()
 
