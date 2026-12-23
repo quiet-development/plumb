@@ -1,0 +1,536 @@
+"""The import-direction step's own rules, run before lint-imports (T2-D36, T2-D39).
+
+Each fixture is a tree that `lint-imports` passes on the composition rules: the silent pass the
+rules assume away. `plumb imports` refuses an unread file or an unplaced module (exit 2) and
+reports an escaping or dynamic import as a forbidden import (exit 1).
+"""
+
+import inspect
+import os
+import re
+import shutil
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from plumb.cli import main
+
+# make_target, lint are provided by tests/conftest.py
+
+Lint = Callable[[Path, str], subprocess.CompletedProcess[str]]
+COMPOSITION = "importlinter.composition.toml"
+ENGINE = "src/sandbox/engines/pricing/engine.py"
+SHEBANG = "#!/usr/bin/env python\n"
+REFUSAL, FINDING = 2, 1
+
+
+@dataclass(frozen=True)
+class Fixture:
+    name: str
+    edits: dict[str, str]  # path from the repo root -> lines to append (a missing file is created)
+    exit: int
+    says: tuple[str, ...]  # each must be in the output
+
+
+FIXTURES = [
+    Fixture(
+        "unread-file-folder-without-init",
+        {"src/sandbox/engines/pricing/helpers/util.py": "X = 1\n"},
+        REFUSAL,
+        ("unread file", "src/sandbox/engines/pricing/helpers/util.py", "__init__.py"),
+    ),
+    Fixture(
+        # ruff skips INP001 on a file with a `#!` first line, so only the step catches it.
+        "unread-file-with-shebang",
+        {"src/sandbox/engines/pricing/tools/run.py": SHEBANG + "import os\n"},
+        REFUSAL,
+        ("unread file", "src/sandbox/engines/pricing/tools/run.py"),
+    ),
+    Fixture(
+        "escaping-import-from-src",
+        {"src/helpers.py": "X = 1\n", ENGINE: "import helpers\n"},
+        FINDING,
+        ("escaping import", "helpers", f"{ENGINE}:"),
+    ),
+    Fixture(
+        "escaping-import-from-root",
+        {
+            "tests/__init__.py": "",
+            "tests/support.py": "X = 1\n",
+            ENGINE: "from tests import support\n",
+        },
+        FINDING,
+        ("escaping import", "tests", f"{ENGINE}:"),
+    ),
+    Fixture(
+        "dynamic-import-module",
+        {ENGINE: "import importlib\nimportlib.import_module('sandbox.access.orders.access')\n"},
+        FINDING,
+        ("dynamic import", "importlib.import_module", f"{ENGINE}:"),
+    ),
+    Fixture(
+        "dynamic-import-module-aliased",
+        {ENGINE: "from importlib import import_module as load\nload('sandbox.access.orders')\n"},
+        FINDING,
+        ("dynamic import", "importlib.import_module"),
+    ),
+    Fixture(
+        "dynamic-dunder-import",
+        {ENGINE: "__import__('sandbox.access.orders.access')\n"},
+        FINDING,
+        ("dynamic import", "__import__"),
+    ),
+    Fixture(
+        "dynamic-importlib-util-loader",
+        {
+            ENGINE: "import importlib.util as u\n"
+            "spec = u.spec_from_file_location('m', 'src/sandbox/access/orders/access.py')\n"
+            "module = u.module_from_spec(spec)\n"
+        },
+        FINDING,
+        ("dynamic import", "importlib.util.spec_from_file_location"),
+    ),
+    Fixture(
+        # Case 3: two services in a package under a layer that the layout doesn't place.
+        "unplaced-module",
+        {
+            "src/sandbox/engines/group/__init__.py": "",
+            "src/sandbox/engines/group/a/__init__.py": "import sandbox.engines.group.b\n",
+            "src/sandbox/engines/group/b/__init__.py": "",
+        },
+        REFUSAL,
+        ("unplaced module", "sandbox.engines.group", "service-layout.toml"),
+    ),
+]
+
+
+def _apply(root: Path, edits: dict[str, str]) -> None:
+    for path, lines in edits.items():
+        file = root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        with file.open("a", encoding="utf-8") as f:
+            f.write(lines)
+
+
+def _step(root: Path, capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
+    """`plumb imports` as the Action runs it. Before the step existed, argparse exited 2 here."""
+    try:
+        code = main(["imports", "--root", str(root), "--python-path", "src"])
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 2
+    out = capsys.readouterr()
+    return code, out.out + out.err
+
+
+def test_the_clean_tree_passes(make_target, lint: Lint, capsys) -> None:
+    root = make_target()
+    code, out = _step(root, capsys)
+    assert code == 0, out
+    assert "plumb imports:" in out
+    assert lint(root, COMPOSITION).returncode == 0
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=lambda f: f.name)
+def test_lint_imports_alone_passes_the_fixture(fixture: Fixture, make_target, lint: Lint) -> None:
+    """The silent pass: what each rule of the step exists for."""
+    root = make_target()
+    _apply(root, fixture.edits)
+    result = lint(root, COMPOSITION)
+    assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize("fixture", FIXTURES, ids=lambda f: f.name)
+def test_the_step_refuses_or_finds(fixture: Fixture, make_target, capsys) -> None:
+    root = make_target()
+    _apply(root, fixture.edits)
+    code, out = _step(root, capsys)
+    assert code == fixture.exit, out
+    for text in fixture.says:
+        assert text in out, (text, out)
+
+
+def test_a_refusal_also_prints_the_findings(make_target, capsys) -> None:
+    root = make_target()
+    _apply(root, FIXTURES[0].edits)
+    _apply(root, {ENGINE: "__import__('os')\n"})
+    code, out = _step(root, capsys)
+    assert code == REFUSAL
+    assert "unread file" in out and "dynamic import" in out
+
+
+@pytest.mark.parametrize("name", ["json", "alembic"])
+def test_a_folder_without_init_is_not_escaping(name: str, make_target, capsys) -> None:
+    """A name that ends at a folder with no `__init__.py` names no file (T2-D43)."""
+    root = make_target()
+    _apply(
+        root, {f"{name}/env.py": "X = 1\n", ENGINE: f"import {name}\nimport importlib.resources\n"}
+    )
+    code, out = _step(root, capsys)
+    assert code == 0, out
+
+
+def test_a_relative_import_and_the_root_package_are_not_escaping(make_target, capsys) -> None:
+    root = make_target()
+    _apply(root, {ENGINE: "from . import contract\nimport sandbox.engines.pricing.contract\n"})
+    code, out = _step(root, capsys)
+    assert code == 0, out
+
+
+def test_a_bad_layout_is_a_refusal(make_target, capsys) -> None:
+    root = make_target()
+    (root / "service-layout.toml").write_text("root_package = 1\n", encoding="utf-8")
+    code, _ = _step(root, capsys)
+    assert code == REFUSAL
+
+
+def test_unplaced_comes_from_the_function_the_modules_surface_uses() -> None:
+    """T2-D36 (2), T2-D22 (10)'s pattern: both checks call one partition function, and (Juval,
+    2026-12-21) one refusal rule over one reading step."""
+    from plumb.conformance import manager as conformance_manager
+    from plumb.conformance import surfaces_engine
+    from plumb.imports import manager as imports_manager
+    from plumb.imports import rules_engine
+    from plumb.inputs import contracts
+    from plumb.inputs.contracts import Partition, place_packages
+
+    for module in (surfaces_engine, contracts):
+        assert "place_packages(" in inspect.getsource(module), module.__name__
+    for module in (rules_engine, conformance_manager):
+        assert "refusals(" in inspect.getsource(module), module.__name__
+    for module in (imports_manager, conformance_manager):
+        assert "SourceAccess(" in inspect.getsource(module), module.__name__
+    assert [f.name for f in Partition.__dataclass_fields__.values()][3] == "unplaced"
+    assert callable(place_packages)
+
+
+def test_a_path_outside_the_repo_is_a_refusal(make_target, capsys) -> None:
+    root = make_target()
+    code = main(["imports", "--root", str(root), "--python-path", "../elsewhere"])
+    assert code == REFUSAL
+
+
+def test_a_root_package_plumb_has_loaded_is_a_refusal(make_target, capsys) -> None:
+    root = make_target()
+    layout = root / "service-layout.toml"
+    layout.write_text(layout.read_text().replace('"sandbox', '"pytest'), encoding="utf-8")
+    (root / "src" / "sandbox").rename(root / "src" / "pytest")
+    code = main(["imports", "--root", str(root), "--python-path", "src"])
+    assert code == REFUSAL
+    assert "plumb has a module of that name loaded" in capsys.readouterr().err
+
+
+# T2-D43: an escaping import is defined by the file its name names, read folder by folder from
+# the python-path folder or the repo root, with or without `__init__.py`. Juval's table
+# (2026-12-18), plus a stdlib name. Each tree is placed at the repo root and in `python-path`.
+PLACEMENTS = {"root": "", "python-path": "src/"}
+REMEDY = (
+    "If `{name}` is meant to name an installed package, rename the repository folder "
+    "`{folder}/`; otherwise the import is the defect. Adding `__init__.py` does not fix this."
+)
+
+
+@dataclass(frozen=True)
+class Named:
+    name: str
+    edits: Callable[[str], dict[str, str]]  # the placement's prefix -> edits
+    names: str | None  # the file the import names, from the prefix; None: the step passes
+    folder: str = ""  # the first folder with no `__init__.py` the walk crossed, from the prefix
+
+
+NAMED = [
+    Named(
+        "1-tests-support-no-init",
+        lambda p: {f"{p}tests/support.py": "X = 1\n", ENGINE: "from tests import support\n"},
+        "tests/support.py",
+        "tests",
+    ),
+    Named(
+        "2-alembic-init-folder",
+        lambda p: {
+            f"{p}alembic/env.py": "X = 1\n",
+            f"{p}alembic/versions/0001_first.py": "X = 1\n",
+            ENGINE: "from alembic.config import Config\n",
+        },
+        None,
+    ),
+    Named(
+        "3-nested-folders-no-init",
+        lambda p: {
+            f"{p}tests/helpers/db.py": "x = 1\n",
+            ENGINE: "from tests.helpers.db import x\n",
+        },
+        "tests/helpers/db.py",
+        "tests",
+    ),
+    Named(
+        "4-bare-import-of-a-folder",
+        lambda p: {f"{p}alembic/env.py": "X = 1\n", ENGINE: "import alembic\n"},
+        None,
+    ),
+    Named(
+        "5-root-alembic-config",
+        lambda p: {
+            f"{p}alembic/config.py": "class Config: ...\n",
+            ENGINE: "from alembic.config import Config\n",
+        },
+        "alembic/config.py",
+        "alembic",
+    ),
+    Named("6-clean-tree", lambda p: {}, None),
+    Named(
+        "stdlib-name-logging-handlers",
+        lambda p: {f"{p}logging/handlers.py": "X = 1\n", ENGINE: "import logging.handlers\n"},
+        "logging/handlers.py",
+        "logging",
+    ),
+]
+
+
+@pytest.mark.parametrize("placement", PLACEMENTS)
+@pytest.mark.parametrize("fixture", NAMED, ids=lambda f: f.name)
+def test_an_import_escapes_when_its_name_names_a_file(
+    fixture: Named, placement: str, make_target, capsys
+) -> None:
+    prefix = PLACEMENTS[placement]
+    root = make_target()
+    _apply(root, fixture.edits(prefix))
+    code, out = _step(root, capsys)
+    if fixture.names is None:
+        assert code == 0, out
+        return
+    assert code == FINDING, out
+    assert f"escaping import: `{ENGINE}:" in out, out
+    assert f"names `{prefix}{fixture.names}`, outside `src/sandbox/`" in out, out
+    assert REMEDY.format(name=fixture.folder, folder=prefix + fixture.folder) in out, out
+
+
+@pytest.mark.parametrize("fixture", [f for f in NAMED if f.names], ids=lambda f: f.name)
+def test_lint_imports_alone_passes_an_escaping_import(
+    fixture: Named, make_target, lint: Lint
+) -> None:
+    root = make_target()
+    _apply(root, fixture.edits(""))
+    result = lint(root, COMPOSITION)
+    assert result.returncode == 0, result.stdout
+
+
+def test_fixtures_1_and_5_have_one_message_shape(make_target, capsys) -> None:
+    """Eric: plumb can't tell "ambiguous" from "repo-only"; one shape, only the names differ."""
+    shape = re.compile(
+        r"escaping import: `[^`]+:\d+` `[^`]+` names `[^`]+`, outside `src/sandbox/` "
+        r"\(a forbidden import; no exemption allows it\)\. "
+        + re.escape(REMEDY).replace(r"\{name\}", "[^`]+").replace(r"\{folder\}", "[^`]+")
+    )
+    for fixture in (NAMED[0], NAMED[4]):
+        root = make_target()
+        _apply(root, fixture.edits(""))
+        _, out = _step(root, capsys)
+        assert shape.search(out), out
+        shutil.rmtree(root)
+
+
+def test_no_escaping_import_message_suggests_adding_init(make_target, capsys) -> None:
+    add = re.compile(r"\b(add|put|create)\b[^.]*__init__\.py", re.IGNORECASE)
+    for fixture in [f for f in NAMED if f.names] + [FIXTURES[2], FIXTURES[3]]:
+        root = make_target()
+        _apply(root, fixture.edits("") if isinstance(fixture, Named) else fixture.edits)
+        _, out = _step(root, capsys)
+        assert "escaping import: " in out, out
+        assert not add.search(out), out
+        shutil.rmtree(root)
+
+
+def test_a_regular_package_gets_no_remedy_line(make_target, capsys) -> None:
+    root = make_target()
+    _apply(root, FIXTURES[3].edits)  # tests/__init__.py exists
+    _, out = _step(root, capsys)
+    assert "names `tests/support.py`" in out, out
+    assert "rename the repository folder" not in out
+
+
+def test_no_code_path_reads_installed_package_metadata() -> None:
+    from plumb.imports import manager, rules_engine
+    from plumb.inputs import source_access
+
+    for module in (manager, rules_engine, source_access):
+        text = inspect.getsource(module)
+        for forbidden in ("importlib.metadata", "find_spec", "site-packages", "pkgutil"):
+            assert forbidden not in text, (module.__name__, forbidden)
+
+
+# The first review of the T2-D43 walk (4e7aa4d): each case below failed on that commit.
+
+
+def test_a_name_that_reaches_the_package_by_another_name_is_escaping(make_target, capsys) -> None:
+    """T2-D43 as restated (2026-12-21): from the repo root the walk crosses `src/` and lands
+    inside the target's package. Python loads it a second time as `src.sandbox...`, which
+    lint-imports reads as an external package, so a Client could reach an Engine unseen."""
+    root = make_target()
+    _apply(root, {ENGINE: "from src.sandbox.access.orders import access\n"})
+    code, out = _step(root, capsys)
+    assert code == FINDING, out
+    assert (
+        "`src.sandbox.access.orders` names `src/sandbox/access/orders/access.py`, inside "
+        "`src/sandbox/` by a name lint-imports doesn't read" in out
+    ), out
+    assert "Import it as `sandbox.access.orders.access`." in out, out
+    assert out.count("escaping import:") == 1, out
+
+
+def test_a_folder_linked_from_outside_the_repo_names_no_file(
+    make_target, tmp_path: Path, capsys
+) -> None:
+    outside = tmp_path / "common" / "shared"
+    outside.mkdir(parents=True)
+    (outside / "util.py").write_text("X = 1\n")
+    root = make_target()
+    (root / "shared").symlink_to(outside, target_is_directory=True)
+    _apply(root, {ENGINE: "from shared import util\n"})
+    code, out = _step(root, capsys)
+    assert code == 0, out
+
+
+def test_a_name_matches_a_folder_only_in_its_own_case(make_target, capsys) -> None:
+    """Python's importer checks case; a case-insensitive file system must not change the verdict."""
+    root = make_target()
+    _apply(root, {"Platform/aws.py": "x = 1\n", ENGINE: "from platform.aws import x\n"})
+    code, out = _step(root, capsys)
+    assert code == 0, out
+
+
+def test_a_folder_is_walked_before_a_module_of_the_same_name(make_target, capsys) -> None:
+    root = make_target()
+    _apply(
+        root,
+        {
+            "tools.py": "X = 1\n",
+            "tools/__init__.py": "",
+            "tools/db.py": "x = 1\n",
+            ENGINE: "from tools.db import x\n",
+        },
+    )
+    code, out = _step(root, capsys)
+    assert code == FINDING, out
+    assert "names `tools/db.py`" in out, out
+
+
+def test_a_name_that_reaches_an_init_on_the_way_names_it(make_target, capsys) -> None:
+    """T2-D43: a folder's `__init__.py` at any segment; the import loads it."""
+    root = make_target()
+    _apply(
+        root,
+        {
+            "alembic/__init__.py": "",
+            "alembic/versions/0001_first.py": "X = 1\n",
+            ENGINE: "import alembic.versions\n",
+        },
+    )
+    code, out = _step(root, capsys)
+    assert code == FINDING, out
+    assert "names `alembic/__init__.py`" in out, out
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_folder_plumb_cannot_read_is_a_refusal(make_target, capsys) -> None:
+    root = make_target()
+    _apply(root, {"data/loader.py": "X = 1\n", ENGINE: "from data import loader\n"})
+    (root / "data").chmod(0)
+    try:
+        code, out = _step(root, capsys)
+    finally:
+        (root / "data").chmod(0o755)
+    assert code == REFUSAL, out
+    assert "data" in out and "can't read" in out, out
+
+
+# The review of 4416ba6.
+
+
+def test_a_later_name_in_one_statement_is_still_checked(make_target, capsys) -> None:
+    root = make_target()
+    # `src.missing` names no file; `src.sandbox` would now be escaping itself (T2-D43 as
+    # restated 2026-12-21), which would hide whether the later name is read.
+    _apply(root, {"src/helpers.py": "X = 1\n", ENGINE: "from src import missing, helpers\n"})
+    code, out = _step(root, capsys)
+    assert code == FINDING, out
+    assert "names `src/helpers.py`" in out, out
+
+
+def test_the_walk_does_not_follow_a_link_out_of_the_repo(
+    make_target, tmp_path: Path, capsys
+) -> None:
+    outside = tmp_path / "elsewhere" / "ext"
+    outside.mkdir(parents=True)
+    (outside / "mod.py").write_text("X = 1\n")
+    root = make_target()
+    _apply(root, {"pkg/__init__.py": "", ENGINE: "import pkg.ext.mod\n"})
+    (root / "pkg" / "ext").symlink_to(outside, target_is_directory=True)
+    code, out = _step(root, capsys)
+    assert code == FINDING, out
+    assert "names `pkg/__init__.py`" in out, out
+
+
+# The review of f97f756: one entry test for every step of the walk.
+
+
+def test_an_init_linked_out_of_the_repo_is_absent(make_target, tmp_path: Path, capsys) -> None:
+    target = tmp_path / "elsewhere.py"
+    target.write_text("X = 1\n")
+    root = make_target()
+    _apply(root, {"helpers/util.py": "X = 1\n", ENGINE: "import helpers\n"})
+    (root / "helpers" / "__init__.py").symlink_to(target)
+    code, out = _step(root, capsys)
+    assert code == 0, out
+
+
+def test_a_link_loop_names_no_file(make_target, capsys) -> None:
+    root = make_target()
+    _apply(root, {"pkg/__init__.py": "", ENGINE: "import pkg.loop\n"})
+    (root / "pkg" / "loop").symlink_to("loop")
+    code, out = _step(root, capsys)
+    assert code == FINDING, out
+    assert "names `pkg/__init__.py`" in out, out
+
+
+def test_a_file_plumb_can_t_read_is_a_refusal(make_target, capsys) -> None:
+    """A broken link listed as `*.py`: exit 2 with the path, not a traceback (exit 1)."""
+    root = make_target()
+    (root / "src/sandbox/engines/pricing/old.py").symlink_to(root / "nowhere.py")
+    code = main(["imports", "--root", str(root), "--python-path", "src"])
+    assert code == REFUSAL
+    assert "src/sandbox/engines/pricing/old.py: can't read it" in capsys.readouterr().err
+
+
+def test_a_python_path_of_more_than_one_folder_is_a_refusal(make_target, capsys) -> None:
+    """Until v0.5.0 the input was lint-imports' PYTHONPATH; now it is one folder."""
+    root = make_target()
+    code = main(["check", "composition-rules", "--root", str(root), "--python-path", "src:gen"])
+    assert code == REFUSAL
+    assert "python-path 'src:gen': one folder" in capsys.readouterr().err
+
+
+def test_a_relative_import_above_the_top_level_package_names_nothing(make_target, capsys) -> None:
+    """Python refuses it at import time, so it names no file and is not escaping."""
+    root = make_target()
+    (root / "src/helpers.py").write_text("X = 1\n")
+    _apply(root, {ENGINE: "from .... import helpers\n"})
+    code, out = _step(root, capsys)
+    assert code == 0, out
+
+
+def test_a_file_plumb_s_python_can_t_parse_names_that_python(make_target, capsys) -> None:
+    """The third review of plumb #7: newer syntax on an older runner is refused; the message
+    says which Python plumb ran on and how to run it on the target's (Juval, 2026-12-21)."""
+    import sys
+
+    root = make_target()
+    _apply(root, {ENGINE: "def broken(:\n"})
+    code = main(["imports", "--root", str(root), "--python-path", "src"])
+    assert code == REFUSAL
+    err = capsys.readouterr().err
+    python = f"{sys.version_info.major}.{sys.version_info.minor}"
+    assert f"can't parse it with Python {python}, the Python plumb runs on" in err, err
+    assert "uvx --python <version>" in err, err

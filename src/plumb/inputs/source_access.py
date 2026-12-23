@@ -1,0 +1,192 @@
+"""Reads the target's package as files, parse trees and grimp's import graph, and finds the file
+in the repository that a dotted import name names (T2-D43). It never imports the target's code
+and reads nothing about what the target installs.
+"""
+
+import ast
+import importlib
+import os
+import sys
+from pathlib import Path
+
+import grimp
+
+from plumb.inputs.contracts import NamedFile, PlumbError, Source, SourceFile
+
+
+class SourceAccess:
+    def __init__(self, root: Path, python_path: str) -> None:
+        """`python_path` is one folder, relative to `root` or absolute; the CLI refuses a
+        `--python-path` that lists more than one."""
+        self._root = root
+        self._path = (root / python_path).resolve()
+
+    def read(self, root_package: str, *, parse: bool) -> Source:
+        """The package's files and grimp's graph. `parse` only for the findings: the refusals
+        need paths, module names and the graph, and grimp's own parser reads newer syntax than
+        an older `ast` (the fourth review of plumb #7)."""
+        # A dotted root (a namespace portion, `company.sandbox`) is a folder per segment.
+        package_dir = self._path.joinpath(*root_package.split("."))
+        if not package_dir.is_dir():
+            raise PlumbError(
+                f"{root_package}: no package folder at {self._rel(package_dir)}; set the "
+                "python-path input to the folder that holds it (`.` for the repo root)"
+            )
+        segments = root_package.split(".")
+        for depth in range(1, len(segments)):
+            init = self._path.joinpath(*segments[:depth], "__init__.py")
+            if init.is_file():
+                # grimp would import it (running its code) and then refuse: NotATopLevelModule.
+                raise PlumbError(
+                    f"{root_package}: {'.'.join(segments[:depth])} is a regular package "
+                    f"({self._rel(init)}); a dotted root package's parents must be namespace "
+                    "folders, with no __init__.py: grimp and lint-imports take no other root"
+                )
+        # grimp asks the import system, which returns the loaded module: plumb's own copy. A
+        # dotted root's parent counts only as a regular package; grimp itself loads the
+        # namespace parent, and `plumb check` reads the source twice in one process.
+        top = root_package.partition(".")[0]
+        if root_package in sys.modules or getattr(sys.modules.get(top), "__file__", None):
+            raise PlumbError(f"{top}: plumb has a module of that name loaded; rename it")
+        files = tuple(
+            self._file(f, parse)
+            for f in sorted(package_dir.rglob("*.py"))
+            if "__pycache__" not in f.parts
+        )
+        return Source(self._rel(package_dir), files, self._graph(root_package))
+
+    def in_repo(self, names: frozenset[str]) -> dict[str, NamedFile]:
+        """Each dotted name that names a file in the repository, with that file.
+
+        The places searched are the python path, then the repo root, which pytest and `python -m`
+        put on the path. What Python would load at run time does not count (T2-D43).
+        """
+        found = {}
+        for name in sorted(names):
+            for base in dict.fromkeys((self._path, self._root.resolve())):
+                hit = _resolve(base, name, self._root.resolve())
+                if hit:
+                    path, bare = hit
+                    found[name] = NamedFile(
+                        self._rel(path),
+                        ".".join(name.split(".")[: len(bare.relative_to(base).parts)])
+                        if bare
+                        else "",
+                        self._rel(bare) if bare else "",
+                        self._module(path),
+                    )
+                    break
+        return found
+
+    def _module(self, path: Path) -> str:
+        """The name a file has read from the python-path folder, or "" if it is outside it."""
+        if not path.resolve().is_relative_to(self._path):
+            return ""
+        parts = path.resolve().relative_to(self._path).with_suffix("").parts
+        return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+
+    def _file(self, path: Path, parse: bool) -> SourceFile:
+        relative = path.relative_to(self._path).with_suffix("")
+        parts = relative.parts[:-1] if relative.name == "__init__" else relative.parts
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            # A broken link, a folder named `*.py`, a file plumb may not read: a refusal, as in
+            # the walk's own reads. The path is shown as listed: a link's target may not exist.
+            shown = (Path(self._rel(self._path)) / path.relative_to(self._path)).as_posix()
+            raise PlumbError(f"{shown}: can't read it: {exc.strerror}") from None
+        if not parse:
+            return SourceFile(self._rel(path), ".".join(parts), None)
+        try:
+            tree = ast.parse(data, filename=str(path))
+        except SyntaxError as exc:
+            # The target's Python is a volatility plumb doesn't pin yet (Juval, 2026-12-21): a
+            # file valid on a newer Python fails here, though grimp's own parser reads it.
+            python = f"{sys.version_info.major}.{sys.version_info.minor}"
+            raise PlumbError(
+                f"{self._rel(path)}: can't parse it with Python {python}, the Python plumb runs "
+                f"on: {exc}. If the file is valid on the target's Python, that Python is newer: "
+                "run plumb on it (`uvx --python <version> --from <plumb> plumb ...`)"
+            ) from exc
+        except ValueError as exc:
+            raise PlumbError(f"{self._rel(path)}: can't parse it: {exc}") from exc
+        return SourceFile(self._rel(path), ".".join(parts), tree)
+
+    def _graph(self, root_package: str) -> frozenset[str]:
+        sys.path.insert(0, str(self._path))
+        importlib.invalidate_caches()
+        try:
+            graph = grimp.build_graph(root_package, cache_dir=None)
+        except Exception as exc:  # grimp raises several types for an unreadable package
+            raise PlumbError(
+                f"{root_package}: grimp can't read the code at {self._path}: "
+                f"{str(exc) or type(exc).__name__}"
+            ) from exc
+        finally:
+            sys.path.remove(str(self._path))
+        return frozenset(graph.modules)
+
+    def _rel(self, path: Path) -> str:
+        try:
+            return path.resolve().relative_to(self._root.resolve()).as_posix()
+        except ValueError:
+            raise PlumbError(f"{path} resolves outside the repo root {self._root}") from None
+
+
+def _resolve(base: Path, name: str, root: Path) -> tuple[Path, Path | None] | None:
+    """The file `name` names from `base`, and the first folder with no `__init__.py` it crossed.
+
+    An import names a file when the walk, folder by folder (with or without `__init__.py`),
+    reaches `name.py`, or a folder's `__init__.py`, at any segment; the deepest such file is the
+    one it names. A folder is walked before a `name.py` beside it. A name that ends at a folder
+    with no `__init__.py`, with no file reached on the way, names no file (T2-D43). Each segment
+    must match a folder entry in its own case, as Python's importer requires. An entry that a
+    link leads out of the repository is not in it, so the walk stops there.
+    """
+    return _walk(base, name.split("."), None, root)
+
+
+def _walk(
+    folder: Path, segments: list[str], bare: Path | None, root: Path
+) -> tuple[Path, Path | None] | None:
+    segment, rest = segments[0], segments[1:]
+    entries = _entries(folder)
+    found = None
+    sub = folder / segment
+    if _entry(sub, entries, root, Path.is_dir):
+        init = sub / "__init__.py"
+        has_init = _entry(init, _entries(sub), root, Path.is_file)
+        found = _walk(sub, rest, bare or (None if has_init else sub), root) if rest else None
+        if found is None and has_init:
+            found = init, bare
+    module = folder / f"{segment}.py"
+    if found is None and _entry(module, entries, root, Path.is_file):
+        found = module, bare
+    return found
+
+
+def _entry(path: Path, entries: frozenset[str], root: Path, kind) -> bool:
+    """The one test for each step of the walk: the name is a folder entry in its own case, it
+    doesn't lead out of the repository or into a link loop, and it is of the kind wanted."""
+    if path.name not in entries:
+        return False
+    try:
+        if not path.resolve().is_relative_to(root):
+            return False
+    except RuntimeError:  # a link loop: Python can't load it either
+        return False
+    return _is(path, kind)
+
+
+def _entries(folder: Path) -> frozenset[str]:
+    try:
+        return frozenset(os.listdir(folder))
+    except OSError as exc:
+        raise PlumbError(f"{folder}: can't read it: {exc.strerror}") from None
+
+
+def _is(path: Path, test) -> bool:
+    try:
+        return test(path)
+    except OSError as exc:
+        raise PlumbError(f"{path}: can't read it: {exc.strerror}") from None

@@ -1,0 +1,634 @@
+"""`plumb check`: the composition and edge rules, with the import-direction step's own rules
+before lint-imports (T2-D36, T2-D47).
+
+A service declared in a cleared document before its package exists is a normal mid-map state
+(T2-D47). The config keeps its contracts; the check skips a contract whose protected package is
+absent and reports it as not checked (not a finding). At `v0.4.0`, lint-imports stopped on it.
+"""
+
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from plumb.cli import main
+from plumb.conformance.surfaces_engine import STRANDED
+
+# make_target, make_document, lint are provided by tests/conftest.py
+
+Lint = Callable[[Path, str], subprocess.CompletedProcess[str]]
+EDGES = "importlinter.edges.toml"
+COMPOSITION = "importlinter.composition.toml"
+REFUNDS = (
+    '\n[services.RefundsEngine]\nlayer = "Engine"\npackage = "sandbox.engines.refunds"\n'
+    'contract = "sandbox.engines.refunds.contract"\n\n'
+    '[services.RefundsEngine.contracts]\nRefundsEngine = "RefundsEngine"\n'
+)
+NOT_BUILT = "package sandbox.engines.refunds not built"
+BILLING = (
+    '\n[services.BillingManager]\nlayer = "Manager"\npackage = "sandbox.managers.billing"\n'
+    'contract = "sandbox.managers.billing.contract"\n\n'
+    '[services.BillingManager.contracts]\nBillingManager = "Billing"\n'
+)
+
+
+def _run(argv: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
+    try:
+        code = main(argv)
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 2
+    out = capsys.readouterr()
+    return code, out.out + out.err
+
+
+def _check(root: Path, rules: str, capsys) -> tuple[int, str]:
+    return _run(["check", rules, "--root", str(root), "--python-path", "src"], capsys)
+
+
+@pytest.fixture
+def declared_not_built(make_target, make_document) -> Path:
+    """State B: a cleared document declares RefundsEngine; its layout entry exists; no package."""
+    root = make_target()
+    layout = root / "service-layout.toml"
+    layout.write_text(layout.read_text() + REFUNDS, encoding="utf-8")
+    make_document(
+        root,
+        "refunds",
+        [("RefundsEngine", "Engine", "none")],
+        [("I1", "RefundsEngine", "", "")],
+        contracts=[("RefundsEngine", "RefundsEngine", "price a refund", "RefundFacts", "Plan")],
+    )
+    assert main(["config", "--root", str(root)]) == 0
+    return root
+
+
+def test_lint_imports_alone_stops_on_a_declared_package_not_built(
+    declared_not_built: Path, lint: Lint
+) -> None:
+    """The `v0.4.0` failure: the required check is red at every service-creating Publish."""
+    result = lint(declared_not_built, EDGES)
+    assert result.returncode != 0
+    assert '"sandbox.engines.refunds" not present in the graph' in result.stdout + result.stderr
+
+
+def test_the_config_keeps_the_contracts_of_an_absent_package(declared_not_built: Path) -> None:
+    """T2-D47: the config is a function of the documents and the layout, not of the tree."""
+    edges = (declared_not_built / EDGES).read_text()
+    assert 'id = "RefundsEngine-contract"' in edges
+    assert 'id = "RefundsEngine-implementation"' in edges
+    assert main(["config", "--check", "--root", str(declared_not_built)]) == 0
+
+
+def test_check_skips_a_contract_whose_protected_package_is_absent(
+    declared_not_built: Path, capsys
+) -> None:
+    code, out = _check(declared_not_built, "edge-rules", capsys)
+    assert code == 0, out
+    for contract in ("RefundsEngine-contract", "RefundsEngine-implementation"):
+        assert f"not checked (not a finding): {contract}" in out, out
+    assert "PricingEngine contract: declared callers only KEPT" in out, out
+
+
+def test_check_runs_the_composition_rules_on_the_same_tree(
+    declared_not_built: Path, capsys
+) -> None:
+    code, out = _check(declared_not_built, "composition-rules", capsys)
+    assert code == 0, out
+    assert "plumb imports:" in out and "Contracts: 6 kept, 0 broken." in out, out
+
+
+def test_a_skip_hides_no_break_in_a_built_package(declared_not_built: Path, capsys) -> None:
+    engine = declared_not_built / "src/sandbox/engines/pricing/engine.py"
+    engine.write_text(engine.read_text() + "import sandbox.access.orders.contract\n")
+    code, out = _check(declared_not_built, "edge-rules", capsys)
+    assert code == 1, out
+    assert "BROKEN" in out
+
+
+def test_a_package_built_under_another_name_is_refused(declared_not_built: Path, capsys) -> None:
+    """Juval's table: the skip is safe only with T2-D36 (2). The layout says `refunds`; the
+    increment built `refund`, which no entry places."""
+    package = declared_not_built / "src/sandbox/engines/refund"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    (package / "engine.py").write_text("X = 1\n")
+    code, out = _check(declared_not_built, "composition-rules", capsys)
+    assert code == 2, out
+    assert "unplaced module sandbox.engines.refund" in out
+
+
+def test_an_absent_caller_is_dropped_from_a_built_service_s_importers(
+    make_target, make_document, lint: Lint, capsys
+) -> None:
+    """A declared caller not yet built imports nothing; lint-imports alone stops on it."""
+    root = make_target()
+    layout = root / "service-layout.toml"
+    layout.write_text(layout.read_text() + BILLING, encoding="utf-8")
+    make_document(
+        root,
+        "billing",
+        [("BillingManager", "Manager", "PricingEngine"), ("PricingEngine", "Engine", None)],
+        [("I1", "BillingManager", "", "")],
+    )
+    assert main(["config", "--root", str(root)]) == 0
+    assert "sandbox.managers.billing" in (root / EDGES).read_text()
+    assert '"sandbox.managers.billing" not present in the graph' in lint(root, EDGES).stdout
+    code, out = _check(root, "edge-rules", capsys)
+    assert code == 0, out
+    assert "PricingEngine contract: declared callers only KEPT" in out, out
+    assert "not checked (not a finding): BillingManager-contract" in out, out
+
+
+def test_a_refusal_stops_check_before_lint_imports(make_target, capsys) -> None:
+    root = make_target()
+    stray = root / "src/sandbox/engines/pricing/helpers"
+    stray.mkdir()
+    (stray / "util.py").write_text("X = 1\n")
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 2, out
+    assert "unread file" in out and "Contracts:" not in out
+
+
+def test_the_clean_tree_passes_both(make_target, capsys) -> None:
+    root = make_target()
+    for rules in ("composition-rules", "edge-rules"):
+        code, out = _check(root, rules, capsys)
+        assert code == 0, out
+        assert "not checked" not in out
+
+
+def test_conformance_reports_a_declared_service_never_built_as_a_shortfall(
+    declared_not_built: Path, tmp_path: Path, capsys
+) -> None:
+    """Juval (2026-12-21), T2-D47 amended: conformance runs on a delivered map, where a
+    declared service with no package is the shortfall it exists to catch. `plumb check` still
+    skips it (the test above); the verdict differs by checkpoint, the classification doesn't."""
+    record_path = tmp_path / "record.json"
+    argv = ["conformance", "docs/design/refunds.md", "--root", str(declared_not_built)]
+    code, out = _run([*argv, "--json", str(record_path)], capsys)
+    assert code == 1, out
+    modules = json.loads(record_path.read_text())["surfaces"]["modules"]
+    assert {
+        (f["finding"], f["service"], f["subject"], f["detail"]) for f in modules["findings"]
+    } == {("shortfall", "RefundsEngine", "sandbox.engines.refunds", NOT_BUILT)}, out
+    assert modules["not_checked"] == []
+
+
+def _strand(root: Path) -> None:
+    """refunds.md: RefundsEngine is introduced by I1, and I1 is withdrawn (a stranded service)."""
+    doc = root / "docs/design/refunds.md"
+    lines = []
+    for line in doc.read_text().splitlines():
+        if line.startswith("| RefundsEngine | Engine |"):
+            line = "| RefundsEngine | Engine | | I1 | none |"
+        elif line.startswith("| I1 |"):
+            line = line.rstrip().removesuffix("|").rstrip() + " r1, withdrawn r2 |"
+        lines.append(line)
+    doc.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_a_stranded_service_never_built_is_not_checked(
+    declared_not_built: Path, tmp_path: Path, capsys
+) -> None:
+    """Its row can't be removed and the document can't say it was built (T2-D16): a shortfall
+    would be a red the planner can't clear. The one unbuilt service conformance doesn't fail."""
+    _strand(declared_not_built)
+    record_path = tmp_path / "record.json"
+    argv = ["conformance", "docs/design/refunds.md", "--root", str(declared_not_built)]
+    code, out = _run([*argv, "--json", str(record_path)], capsys)
+    assert code == 0, out
+    modules = json.loads(record_path.read_text())["surfaces"]["modules"]
+    assert [(n["service"], n["reason"]) for n in modules["not_checked"]] == [
+        ("RefundsEngine", f"{NOT_BUILT}; {STRANDED}")
+    ], out
+
+
+# The review of 67a5ace.
+
+
+def test_a_built_service_s_missing_contract_module_is_not_skipped(make_target, capsys) -> None:
+    """Only a layout service package that is not built is skipped; a misnamed module is not."""
+    root = make_target()
+    layout = root / "service-layout.toml"
+    layout.write_text(
+        layout.read_text().replace(
+            'contract = "sandbox.engines.pricing.contract"',
+            'contract = "sandbox.engines.pricing.contracts"',
+        ),
+        encoding="utf-8",
+    )
+    assert main(["config", "--root", str(root)]) == 0
+    code, out = _check(root, "edge-rules", capsys)
+    assert code == 2, out
+    assert "sandbox.engines.pricing.contracts" in out and "not checked" not in out, out
+
+
+def test_edge_rules_refuse_a_package_built_under_another_name(
+    declared_not_built: Path, capsys
+) -> None:
+    package = declared_not_built / "src/sandbox/engines/refund"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    code, out = _check(declared_not_built, "edge-rules", capsys)
+    assert code == 2, out
+    assert "unplaced module sandbox.engines.refund" in out
+    assert "Contracts:" not in out
+
+
+def test_edge_rules_print_no_import_finding(make_target, capsys) -> None:
+    """The edge-rules job reports the edge rules only; composition-rules reports the findings."""
+    root = make_target()
+    engine = root / "src/sandbox/engines/pricing/engine.py"
+    engine.write_text(engine.read_text() + "__import__('os')\n")
+    code, out = _check(root, "edge-rules", capsys)
+    assert code == 0, out
+    assert "dynamic import" not in out
+
+
+def _call_refunds(root: Path) -> None:
+    doc = root / "docs/design/skeleton.md"
+    doc.write_text(
+        doc.read_text()
+        .replace(
+            "| I7 | PricingEngine, OrderAccess, Clock |",
+            "| I7 | PricingEngine, OrderAccess, Clock, RefundsEngine |",
+        )
+        .replace(
+            "| Console | Client | the console's prompts | I9 | OrderingManager |\n",
+            "| Console | Client | the console's prompts | I9 | OrderingManager |\n"
+            "| RefundsEngine | Engine | | | |\n",
+        ),
+        encoding="utf-8",
+    )
+
+
+def _call_edges(root: Path, tmp_path: Path, capsys) -> tuple[int, dict, str]:
+    record_path = tmp_path / "skeleton.json"
+    argv = ["conformance", "docs/design/skeleton.md", "--root", str(root)]
+    code, out = _run([*argv, "--json", str(record_path)], capsys)
+    return code, json.loads(record_path.read_text())["surfaces"]["call_edges"], out
+
+
+def test_an_edge_to_a_callee_never_built_is_a_shortfall(
+    declared_not_built: Path, tmp_path: Path, capsys
+) -> None:
+    _call_refunds(declared_not_built)
+    code, edges, out = _call_edges(declared_not_built, tmp_path, capsys)
+    assert code == 1, out
+    assert ("shortfall", "OrderingManager", "RefundsEngine") in {
+        (f["finding"], f["service"], f["subject"]) for f in edges["findings"]
+    }, out
+
+
+def test_an_edge_to_a_stranded_callee_never_built_is_not_checked(
+    declared_not_built: Path, tmp_path: Path, capsys
+) -> None:
+    _call_refunds(declared_not_built)
+    _strand(declared_not_built)
+    _, edges, out = _call_edges(declared_not_built, tmp_path, capsys)
+    assert not any(f["subject"] == "RefundsEngine" for f in edges["findings"]), out
+    assert [n["reason"] for n in edges["not_checked"]] == [
+        f"calls RefundsEngine: {NOT_BUILT}; {STRANDED}"
+    ], out
+
+
+# The review of c5f8b6c: the rule, not the cases. lint-imports gets only modules in the graph.
+
+
+def test_an_unbuilt_exemption_importer_is_dropped(make_target, capsys) -> None:
+    root = make_target()
+    layout = root / "service-layout.toml"
+    layout.write_text(
+        layout.read_text()
+        + '\n[exemptions.Shared]\npackage = "sandbox.utilities.shared"\nreason = "x"\n',
+        encoding="utf-8",
+    )
+    assert main(["config", "--root", str(root)]) == 0
+    assert "sandbox.utilities.shared" in (root / EDGES).read_text()
+    code, out = _check(root, "edge-rules", capsys)
+    assert code == 0, out
+
+
+def test_a_partly_unbuilt_protected_list_keeps_the_built_module(
+    declared_not_built: Path, capsys
+) -> None:
+    from plumb.imports.rules_engine import ImportRulesEngine
+    from plumb.inputs.service_layout_access import ServiceLayoutAccess
+
+    layout = ServiceLayoutAccess(declared_not_built).read()
+    contract = {
+        "id": "both",
+        "type": "protected",
+        "protected_modules": ["sandbox.engines.pricing", "sandbox.engines.refunds"],
+        "allowed_importers": ["sandbox.composition"],
+    }
+    config = {"tool": {"importlinter": {"root_package": "sandbox", "contracts": [contract]}}}
+    runnable, skipped, missing = ImportRulesEngine().runnable(
+        config, layout, frozenset({"sandbox", "sandbox.engines.pricing", "sandbox.composition"})
+    )
+    kept = runnable["tool"]["importlinter"]["contracts"]
+    assert kept[0]["protected_modules"] == ["sandbox.engines.pricing"]
+    assert not skipped and not missing
+
+
+def test_an_edge_to_an_undeclared_unbuilt_callee_stays_a_shortfall(
+    make_target, tmp_path: Path, capsys
+) -> None:
+    root = make_target()
+    layout = root / "service-layout.toml"
+    layout.write_text(layout.read_text() + REFUNDS, encoding="utf-8")
+    doc = root / "docs/design/skeleton.md"
+    doc.write_text(
+        doc.read_text()
+        .replace(
+            "| I7 | PricingEngine, OrderAccess, Clock |",
+            "| I7 | PricingEngine, OrderAccess, Clock, RefundsEngine |",
+        )
+        .replace(
+            "| Console | Client | the console's prompts | I9 | OrderingManager |\n",
+            "| Console | Client | the console's prompts | I9 | OrderingManager |\n"
+            "| RefundsEngine | Engine | | | |\n",
+        ),
+        encoding="utf-8",
+    )
+    argv = ["conformance", "docs/design/skeleton.md", "--root", str(root)]
+    code, out = _run(argv, capsys)
+    assert code == 1, out
+    assert "RefundsEngine" in out and "shortfall" in out
+
+
+def test_a_missing_layer_package_is_a_refusal(make_target) -> None:
+    """The rule covers every module a contract names, a layer included (review of f31344e)."""
+    from plumb.imports.rules_engine import ImportRulesEngine
+    from plumb.inputs.service_layout_access import ServiceLayoutAccess
+
+    layout = ServiceLayoutAccess(make_target()).read()
+    contract = {
+        "id": "layers",
+        "type": "layers",
+        "containers": ["sandbox"],
+        "layers": ["managers | clients", "engines", "(optional)", "utilities"],
+    }
+    config = {"tool": {"importlinter": {"root_package": "sandbox", "contracts": [contract]}}}
+    graph = frozenset({"sandbox", "sandbox.managers", "sandbox.clients", "sandbox.engines"})
+    _, _, missing = ImportRulesEngine().runnable(config, layout, graph)
+    assert missing == ("sandbox.utilities",)
+
+
+def test_a_config_plumb_can_t_read_is_a_refusal(make_target, capsys) -> None:
+    root = make_target()
+    (root / EDGES).write_bytes(b"\xff\xfe not utf-8\n")
+    code, out = _check(root, "edge-rules", capsys)
+    assert code == 2, out
+    assert f"{EDGES}: not UTF-8" in out
+
+
+@pytest.fixture
+def dotted_root(make_target) -> Path:
+    """The test target with a dotted root package (a namespace portion): `company.sandbox` in
+    src/company/sandbox, with no `__init__.py` in src/company."""
+    root = make_target()
+    (root / "src/company").mkdir()
+    (root / "src/sandbox").rename(root / "src/company/sandbox")
+    for path in [*root.rglob("*.py"), *root.rglob("*.toml")]:
+        text = path.read_text(encoding="utf-8")
+        path.write_text(re.sub(r"(?<![\w.])sandbox(?=[.\"])", "company.sandbox", text))
+    assert main(["config", "--root", str(root)]) == 0
+    return root
+
+
+def test_a_dotted_root_package_is_checked(dotted_root: Path, capsys) -> None:
+    """At `v0.4.0`, lint-imports read this tree; the package folder is one folder per segment."""
+    for rules in ("composition-rules", "edge-rules"):
+        code, out = _check(dotted_root, rules, capsys)
+        assert code == 0, out
+    code, out = _run(["conformance", "docs/design/skeleton.md", "--root", str(dotted_root)], capsys)
+    assert code == 0, out
+
+
+def test_a_dotted_root_s_sibling_is_outside_it(dotted_root: Path, capsys) -> None:
+    """An import of the root's own modules is not escaping; one of its namespace sibling is."""
+    (dotted_root / "src/company/other.py").write_text("X = 1\n")
+    engine = dotted_root / "src/company/sandbox/engines/pricing/engine.py"
+    engine.write_text(
+        engine.read_text()
+        + "import company.sandbox.engines.pricing.contract\nimport company.other\n"
+    )
+    code, out = _check(dotted_root, "composition-rules", capsys)
+    assert code == 1, out
+    assert "`company.other` names `src/company/other.py`" in out, out
+    assert "`company.sandbox.engines.pricing.contract`" not in out, out
+
+
+def test_a_relative_import_past_a_dotted_root_is_escaping(dotted_root: Path, capsys) -> None:
+    """`from .... import other` in engines/pricing climbs to `company`, a namespace sibling;
+    grimp drops it as external, so only the escaping-import rule can see it."""
+    (dotted_root / "src/company/other.py").write_text("X = 1\n")
+    engine = dotted_root / "src/company/sandbox/engines/pricing/engine.py"
+    engine.write_text(engine.read_text() + "from .... import other\nfrom . import contract\n")
+    code, out = _check(dotted_root, "composition-rules", capsys)
+    assert code == 1, out
+    assert "`company` names `src/company/other.py`" in out, out
+    assert out.count("escaping import:") == 1, out
+
+
+def test_a_dotted_root_under_a_regular_package_is_refused_before_its_code_runs(
+    dotted_root: Path, tmp_path: Path, capsys
+) -> None:
+    """grimp and lint-imports take only namespace parents; at `v0.4.0` lint-imports failed too.
+    plumb refuses first, with the reason, so the parent's `__init__.py` never runs."""
+    ran = tmp_path / "ran"
+    (dotted_root / "src/company/__init__.py").write_text(f"open({str(ran)!r}, 'w').close()\n")
+    for rules in ("composition-rules", "edge-rules"):
+        code, out = _check(dotted_root, rules, capsys)
+        assert code == 2, out
+        assert "company is a regular package (src/company/__init__.py)" in out, out
+    assert not ran.exists()
+
+
+def test_a_client_reaching_an_engine_through_src_is_an_escaping_import(make_target, capsys) -> None:
+    """The third review of plumb #7: lint-imports reads `src.sandbox...` as external, so only
+    the escaping-import rule sees it; composition-rules reports it, edge-rules does not."""
+    root = make_target()
+    console = next((root / "src/sandbox/clients/console").glob("*.py"))
+    console.write_text(console.read_text() + "from src.sandbox.engines.pricing import engine\n")
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 1, out
+    assert "Import it as `sandbox.engines.pricing.engine`." in out, out
+
+
+def test_a_relative_import_of_a_dotted_root_itself_is_not_escaping(dotted_root: Path, capsys):
+    """`from .... import sandbox` names `company.sandbox`, the root package: not escaping."""
+    engine = dotted_root / "src/company/sandbox/engines/pricing/engine.py"
+    engine.write_text(engine.read_text() + "from .... import sandbox\n")
+    code, out = _check(dotted_root, "composition-rules", capsys)
+    assert code == 0, out
+
+
+def test_an_exemption_below_a_non_service_folder_is_placed(make_target, capsys) -> None:
+    """T2-D22 (9) as amended (2026-12-21): `sandbox.engines.common` is a grouping package, the
+    ancestor of an exemption, not unplaced; anything else beside the exemption still is."""
+    root = make_target()
+    for package in ("engines/common", "engines/common/helpers"):
+        (root / "src/sandbox" / package).mkdir()
+        (root / "src/sandbox" / package / "__init__.py").write_text("")
+    layout = root / "service-layout.toml"
+    layout.write_text(
+        layout.read_text() + '\n[exemptions.helpers]\npackage = "sandbox.engines.common.helpers"'
+        '\nreason = "shared helpers"\n',
+        encoding="utf-8",
+    )
+    assert main(["config", "--root", str(root)]) == 0
+    for rules in ("composition-rules", "edge-rules"):
+        code, out = _check(root, rules, capsys)
+        assert code == 0, out
+    (root / "src/sandbox/engines/common/other.py").write_text("X = 1\n")
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 2, out
+    assert "unplaced module sandbox.engines.common.other" in out, out
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 14), reason="needs a Python older than 3.14's syntax")
+def test_newer_syntax_is_refused_only_where_plumb_must_parse(make_target, tmp_path, capsys):
+    """The fourth review of plumb #7: `except A, B:` (3.14) on an older plumb. grimp's own parser
+    reads it, so edge-rules and conformance, which need only paths and the graph, run as at
+    v0.4.0; composition-rules, whose escaping and dynamic imports need the parse, refuses."""
+    root = make_target()
+    engine = root / "src/sandbox/engines/pricing/engine.py"
+    engine.write_text(
+        engine.read_text() + "\n\ndef _e():\n    try:\n        pass\n"
+        "    except ValueError, TypeError:\n        pass\n"
+    )
+    code, out = _check(root, "edge-rules", capsys)
+    assert code == 0, out
+    record = tmp_path / "record.json"
+    argv = ["conformance", "docs/design/skeleton.md", "--root", str(root), "--json", str(record)]
+    code, out = _run(argv, capsys)
+    assert code == 0, out
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 2, out
+    assert "can't parse it with Python" in out, out
+
+
+def test_a_withdrawn_introducer_with_a_live_toucher_is_not_stranded(
+    declared_not_built: Path, tmp_path: Path, capsys
+) -> None:
+    """The fourth review of plumb #7: stranded means no live row touches the service too
+    (DESIGN-FORMAT; design-to-board's check 9). A live I2 touches RefundsEngine, so its missing
+    package is a shortfall, not Not checked."""
+    _strand(declared_not_built)
+    doc = declared_not_built / "docs/design/refunds.md"
+    lines = doc.read_text().splitlines()
+    i1 = next(n for n, line in enumerate(lines) if line.startswith("| I1 |"))
+    lines.insert(i1 + 1, "| I2 | I2: work | | | RefundsEngine | I1 | 1 | scratch:x.md | r2 |")
+    doc.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    record_path = tmp_path / "record.json"
+    argv = ["conformance", "docs/design/refunds.md", "--root", str(declared_not_built)]
+    code, out = _run([*argv, "--json", str(record_path)], capsys)
+    assert code == 1, out
+    modules = json.loads(record_path.read_text())["surfaces"]["modules"]
+    assert ("shortfall", "RefundsEngine") in {
+        (f["finding"], f["service"]) for f in modules["findings"]
+    }, out
+    assert modules["not_checked"] == [], out
+
+
+def test_a_checkout_path_with_a_colon_is_checked(make_target, tmp_path: Path, capsys) -> None:
+    """The fifth review of plumb #7: lint-imports' PYTHONPATH held the absolute folder, which a
+    `:` in the checkout path split, so lint-imports couldn't find the package (exit 1)."""
+    import shutil
+
+    root = tmp_path / "work:2026" / "target"
+    shutil.copytree(make_target(), root)
+    for rules in ("composition-rules", "edge-rules"):
+        code, out = _check(root, rules, capsys)
+        assert code == 0, out
+
+
+def test_lint_imports_reads_the_package_plumb_read(make_target, capsys) -> None:
+    """The fifth review of plumb #7: lint-imports puts its working directory first on sys.path.
+    Run from the repo root, a root-level `sandbox/` shadowed `src/sandbox`, so the rules ran on
+    another copy than the one the refusals and skips were computed on."""
+    root = make_target()
+    (root / "sandbox").mkdir()
+    (root / "sandbox" / "__init__.py").write_text("")
+    for rules in ("composition-rules", "edge-rules"):
+        code, out = _check(root, rules, capsys)
+        assert code == 0, out
+    assert "Contracts: 6 kept, 0 broken." in _check(root, "composition-rules", capsys)[1]
+
+
+def test_stranded_is_read_across_every_declaring_document(
+    declared_not_built: Path, make_document, tmp_path: Path, capsys
+) -> None:
+    """The fifth and sixth reviews of plumb #7 (T2-D48 (5) as amended): refunds.md strands
+    RefundsEngine, but refunds-2.md declares it with a live increment, so it is expected built.
+    Every report gives the missing package one verdict, a shortfall: refunds-2.md's and
+    refunds.md's modules surfaces, and skeleton.md's edge to it."""
+    _strand(declared_not_built)
+    make_document(
+        declared_not_built,
+        "refunds-2",
+        [("RefundsEngine", "Engine", "none")],
+        [("I1", "RefundsEngine", "", "r1")],
+    )
+    _call_refunds(declared_not_built)
+
+    def conformance(doc: str) -> tuple[int, dict, str]:
+        record_path = tmp_path / f"{doc}.json"
+        argv = ["conformance", f"docs/design/{doc}.md", "--root", str(declared_not_built)]
+        code, out = _run([*argv, "--json", str(record_path)], capsys)
+        return code, json.loads(record_path.read_text())["surfaces"], out
+
+    code, surfaces, out = conformance("refunds-2")
+    assert code == 1, out
+    assert ("shortfall", "RefundsEngine") in {
+        (f["finding"], f["service"]) for f in surfaces["modules"]["findings"]
+    }, out
+    _, surfaces, out = conformance("skeleton")
+    assert ("shortfall", "OrderingManager", "RefundsEngine") in {
+        (f["finding"], f["service"], f["subject"]) for f in surfaces["call_edges"]["findings"]
+    }, out
+    code, surfaces, out = conformance("refunds")
+    assert code == 1, out
+    assert ("shortfall", "RefundsEngine") in {
+        (f["finding"], f["service"]) for f in surfaces["modules"]["findings"]
+    }, out
+    assert surfaces["modules"]["not_checked"] == [], out
+
+
+# The sixth review of plumb #7 (T2-D39 as amended 2026-12-23, Eric): a plain module under a
+# layer is refused too, and the refusal names it a module and gives one remedy per kind of code.
+
+
+def test_a_plain_module_under_a_layer_is_an_unplaced_module(make_target, capsys) -> None:
+    root = make_target()
+    (root / "src/sandbox/engines/errors.py").write_text("class EngineError(Exception): ...\n")
+    for rules in ("composition-rules", "edge-rules"):
+        code, out = _check(root, rules, capsys)
+        assert code == 2, out
+        assert "unplaced module sandbox.engines.errors" in out, out
+        assert "unplaced package" not in out, out
+        assert "add an [exemptions] entry with its reason" in out, out
+        assert "move it into a service's package" in out, out
+
+
+def test_an_exempt_plain_module_passes_both(make_target, capsys) -> None:
+    root = make_target()
+    (root / "src/sandbox/engines/errors.py").write_text("class EngineError(Exception): ...\n")
+    engine = root / "src/sandbox/engines/pricing/engine.py"
+    engine.write_text(engine.read_text() + "from sandbox.engines.errors import EngineError\n")
+    layout = root / "service-layout.toml"
+    layout.write_text(
+        layout.read_text()
+        + '\n[exemptions.errors]\npackage = "sandbox.engines.errors"\nreason = "Shared."\n',
+        encoding="utf-8",
+    )
+    assert main(["config", "--root", str(root)]) == 0
+    for rules in ("composition-rules", "edge-rules"):
+        code, out = _check(root, rules, capsys)
+        assert code == 0, out

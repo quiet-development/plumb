@@ -1,5 +1,6 @@
 """DTOs and errors for the inputs both subsystems read: the service layout and design documents."""
 
+import ast
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -60,6 +61,9 @@ class ServiceRow:
     service: str
     layer: str
     calls: tuple[Call, ...] | None  # None: a referenced row (not a declaration)
+    # Its `Introduced in` names a withdrawn increment and no live increment touches it: the
+    # document can't tell whether the service was delivered (DESIGN-FORMAT, T2-D16).
+    stranded: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,4 +102,106 @@ def documents_with_contracts(documents: Iterable[DesignDocument], service: str) 
     """
     return tuple(
         sorted({d.path for d in documents if any(row.service == service for row in d.contracts)})
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Partition:
+    """Every module under a layer package, in T2-D22 (9)'s groups, each sorted."""
+
+    services: tuple[str, ...]  # layout service packages (not scanned below)
+    exemptions: tuple[str, ...]  # exemption packages and the composition root (not scanned below)
+    grouping: tuple[str, ...]  # proper ancestors of a placed package (scanned below)
+    unplaced: tuple[str, ...]  # anything else: an unplaced module (T2-D39)
+
+
+def place_packages(layout: ServiceLayout, modules: Iterable[str]) -> Partition:
+    """The one partition of the code under each layer package (T2-D22 (9), T2-D36 (2)).
+
+    The import-direction check and the conformance check both refuse a tree with any
+    (`refusals()`). Grouping is derived from the layout, never declared in it: a
+    proper ancestor of any package the layout places, a service, an exemption or the
+    composition root (T2-D22 (9) as amended 2026-12-21).
+    """
+    modules = frozenset(modules)
+    services = {s.package for s in layout.services}
+    # Only `plumb config` checks that the composition root sits directly under the root package,
+    # so the scan can meet it under a layer package; it is never reported.
+    exempt = {e.package for e in (layout.composition_root, *layout.exemptions)}
+    groups: dict[str, list[str]] = {"s": [], "e": [], "g": [], "u": []}
+    stack = sorted(set(layout.layer_packages.values()))
+    while stack:
+        parent = stack.pop()
+        for module in (m for m in modules if m.rpartition(".")[0] == parent):
+            if module in exempt:
+                groups["e"].append(module)
+            elif module in services:
+                groups["s"].append(module)
+            elif any(p.startswith(module + ".") for p in services | exempt):
+                groups["g"].append(module)
+                stack.append(module)
+            else:
+                groups["u"].append(module)
+    return Partition(*(tuple(sorted(groups[k])) for k in "segu"))
+
+
+# The target's package as files (T2-D36): read once, by the one reading step both the
+# import-direction check and the conformance check call (Juval, 2026-12-21).
+
+
+@dataclass(frozen=True, slots=True)
+class SourceFile:
+    path: str  # from the target repo root, `/`-separated
+    module: str  # the module name its place under the python path gives it
+    tree: ast.Module | None  # None when read for the refusals only, which need no parse
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    """The target's package as files and as grimp's import graph."""
+
+    package_dir: str  # from the target repo root
+    files: tuple[SourceFile, ...]
+    graph_modules: frozenset[str]
+
+
+@dataclass(frozen=True, slots=True)
+class NamedFile:
+    """The repository file a dotted name names (T2-D43), from the repo root."""
+
+    path: str
+    bare_name: str = ""  # the name's part that reached the first folder with no `__init__.py`
+    bare_folder: str = ""  # that folder, from the repo root; "" if the walk crossed none
+    module: str = ""  # the file's name read from the python-path folder; "" if outside it
+
+
+@dataclass(frozen=True, slots=True)
+class Refusals:
+    """What makes a tree one no rule can evaluate (T2-D36, T2-D39): a refusal, exit 2."""
+
+    unread_files: tuple[str, ...]  # a `.py` file under the package that is not in the graph
+    unplaced_modules: tuple[str, ...]  # `place_packages`' fourth group
+
+    def __bool__(self) -> bool:
+        return bool(self.unread_files or self.unplaced_modules)
+
+    def lines(self) -> list[str]:
+        return [
+            f"unread file {path}: not a module in the import graph, so no rule reads it. "
+            "Put an __init__.py in every folder under the root package"
+            for path in self.unread_files
+        ] + [
+            f"unplaced module {module}: {LAYOUT_FILE} places it as no service, exemption "
+            "or grouping package. If it is a service, add its entry; if it is shared on "
+            "purpose, add an [exemptions] entry with its reason; otherwise move it into "
+            "a service's package"
+            for module in self.unplaced_modules
+        ]
+
+
+def refusals(layout: ServiceLayout, source: Source) -> Refusals:
+    """The one rule for a tree the checks can't evaluate; both checks call it."""
+    return Refusals(
+        unread_files=tuple(f.path for f in source.files if f.module not in source.graph_modules),
+        unplaced_modules=place_packages(layout, source.graph_modules).unplaced,
     )
