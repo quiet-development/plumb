@@ -279,7 +279,7 @@ def test_an_undeclared_service_package_is_a_surplus(make_target: Target) -> None
     assert _not_matches(record) == {("modules", "surplus", "TaxEngine", "sandbox.engines.tax")}
 
 
-def test_an_unplaced_package_is_a_refusal(make_target: Target, capsys) -> None:
+def test_an_unplaced_module_is_a_refusal(make_target: Target, capsys) -> None:
     """Juval (2026-12-21): conformance runs `plumb check`'s refusals, from the same function,
     before it classifies anything. At v0.5.0's first cut it was a modules surplus."""
     root = make_target()
@@ -291,7 +291,7 @@ def test_an_unplaced_package_is_a_refusal(make_target: Target, capsys) -> None:
     assert code == 2
     err = capsys.readouterr().err
     assert "refusal: the conformance check can't evaluate this tree" in err
-    assert "unplaced package sandbox.engines.tax" in err
+    assert "unplaced module sandbox.engines.tax" in err
 
 
 def test_an_unread_file_is_a_refusal_not_a_service_never_built(make_target: Target, capsys):
@@ -444,7 +444,7 @@ def test_9_a_grouping_package_is_scanned_not_reported(
     code, _ = _check(root)
 
     assert code == 2
-    assert "unplaced package sandbox.engines.group.helpers" in capsys.readouterr().err
+    assert "unplaced module sandbox.engines.group.helpers" in capsys.readouterr().err
 
 
 def test_3_an_exemption_package_under_a_layer_is_not_a_surplus(make_target: Target) -> None:

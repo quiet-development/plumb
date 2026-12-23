@@ -6,7 +6,7 @@ inputs:
       `config` runs the config check (`plumb config --check`). `composition-rules` and
       `edge-rules` run the import-direction check (`plumb check`: lint-imports on the
       composition rules or on the edge rules); `composition-rules` first runs `plumb imports`,
-      which refuses an unread file or an unplaced package and finds escaping and dynamic imports.
+      which refuses an unread file or an unplaced module and finds escaping and dynamic imports.
     required: true
   root:
     description: The target repo root, relative to the workspace.

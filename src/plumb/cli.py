@@ -101,7 +101,7 @@ def _imports(root: Path, python_path: str, refusals_only: bool = False) -> int:
     if refusals_only:
         if report.refused:
             report = ImportsReport(
-                report.package_dir, report.unread_files, report.unplaced_packages, (), ()
+                report.package_dir, report.unread_files, report.unplaced_modules, (), ()
             )
         else:
             return 0
@@ -139,11 +139,11 @@ def _check_lines(report: RulesReport) -> list[str]:
 
 def _imports_lines(report: ImportsReport) -> list[str]:
     if report.ok:
-        return ["no unread file, unplaced package, escaping import or dynamic import"]
+        return ["no unread file, unplaced module, escaping import or dynamic import"]
     lines = []
     if report.refused:
         lines.append("refusal (exit 2): the import-direction check can't evaluate this tree")
-    lines += Refusals(report.unread_files, report.unplaced_packages).lines()
+    lines += Refusals(report.unread_files, report.unplaced_modules).lines()
     lines += [_escaping_line(report.package_dir, s) for s in report.escaping_imports]
     lines += [
         f"dynamic import ({s.name}) at {s.path}:{s.line}: use an import statement "

@@ -112,14 +112,14 @@ class Partition:
     services: tuple[str, ...]  # layout service packages (not scanned below)
     exemptions: tuple[str, ...]  # exemption packages and the composition root (not scanned below)
     grouping: tuple[str, ...]  # proper ancestors of a placed package (scanned below)
-    unplaced: tuple[str, ...]  # anything else: an unplaced package (T2-D39)
+    unplaced: tuple[str, ...]  # anything else: an unplaced module (T2-D39)
 
 
 def place_packages(layout: ServiceLayout, modules: Iterable[str]) -> Partition:
     """The one partition of the code under each layer package (T2-D22 (9), T2-D36 (2)).
 
-    The conformance check's modules surface reports `unplaced` as a surplus; the import-direction
-    step refuses a tree with any. Grouping is derived from the layout, never declared in it: a
+    The import-direction check and the conformance check both refuse a tree with any
+    (`refusals()`). Grouping is derived from the layout, never declared in it: a
     proper ancestor of any package the layout places, a service, an exemption or the
     composition root (T2-D22 (9) as amended 2026-12-21).
     """
@@ -180,10 +180,10 @@ class Refusals:
     """What makes a tree one no rule can evaluate (T2-D36, T2-D39): a refusal, exit 2."""
 
     unread_files: tuple[str, ...]  # a `.py` file under the package that is not in the graph
-    unplaced_packages: tuple[str, ...]  # `place_packages`' fourth group
+    unplaced_modules: tuple[str, ...]  # `place_packages`' fourth group
 
     def __bool__(self) -> bool:
-        return bool(self.unread_files or self.unplaced_packages)
+        return bool(self.unread_files or self.unplaced_modules)
 
     def lines(self) -> list[str]:
         return [
@@ -191,9 +191,11 @@ class Refusals:
             "Put an __init__.py in every folder under the root package"
             for path in self.unread_files
         ] + [
-            f"unplaced package {package}: {LAYOUT_FILE} places it as no service, exemption "
-            "or grouping package. Add its service's entry, or move the code into a placed package"
-            for package in self.unplaced_packages
+            f"unplaced module {module}: {LAYOUT_FILE} places it as no service, exemption "
+            "or grouping package. If it is a service, add its entry; if it is shared on "
+            "purpose, add an [exemptions] entry with its reason; otherwise move it into "
+            "a service's package"
+            for module in self.unplaced_modules
         ]
 
 
@@ -201,5 +203,5 @@ def refusals(layout: ServiceLayout, source: Source) -> Refusals:
     """The one rule for a tree the checks can't evaluate; both checks call it."""
     return Refusals(
         unread_files=tuple(f.path for f in source.files if f.module not in source.graph_modules),
-        unplaced_packages=place_packages(layout, source.graph_modules).unplaced,
+        unplaced_modules=place_packages(layout, source.graph_modules).unplaced,
     )

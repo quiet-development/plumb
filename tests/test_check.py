@@ -118,7 +118,7 @@ def test_a_package_built_under_another_name_is_refused(declared_not_built: Path,
     (package / "engine.py").write_text("X = 1\n")
     code, out = _check(declared_not_built, "composition-rules", capsys)
     assert code == 2, out
-    assert "unplaced package sandbox.engines.refund" in out
+    assert "unplaced module sandbox.engines.refund" in out
 
 
 def test_an_absent_caller_is_dropped_from_a_built_service_s_importers(
@@ -235,7 +235,7 @@ def test_edge_rules_refuse_a_package_built_under_another_name(
     (package / "__init__.py").write_text("")
     code, out = _check(declared_not_built, "edge-rules", capsys)
     assert code == 2, out
-    assert "unplaced package sandbox.engines.refund" in out
+    assert "unplaced module sandbox.engines.refund" in out
     assert "Contracts:" not in out
 
 
@@ -489,7 +489,7 @@ def test_an_exemption_below_a_non_service_folder_is_placed(make_target, capsys) 
     (root / "src/sandbox/engines/common/other.py").write_text("X = 1\n")
     code, out = _check(root, "composition-rules", capsys)
     assert code == 2, out
-    assert "unplaced package sandbox.engines.common.other" in out, out
+    assert "unplaced module sandbox.engines.common.other" in out, out
 
 
 @pytest.mark.skipif(sys.version_info >= (3, 14), reason="needs a Python older than 3.14's syntax")
@@ -599,3 +599,36 @@ def test_stranded_is_read_across_every_declaring_document(
         (f["finding"], f["service"]) for f in surfaces["modules"]["findings"]
     }, out
     assert surfaces["modules"]["not_checked"] == [], out
+
+
+# The sixth review of plumb #7 (T2-D39 as amended 2026-12-23, Eric): a plain module under a
+# layer is refused too, and the refusal names it a module and gives one remedy per kind of code.
+
+
+def test_a_plain_module_under_a_layer_is_an_unplaced_module(make_target, capsys) -> None:
+    root = make_target()
+    (root / "src/sandbox/engines/errors.py").write_text("class EngineError(Exception): ...\n")
+    for rules in ("composition-rules", "edge-rules"):
+        code, out = _check(root, rules, capsys)
+        assert code == 2, out
+        assert "unplaced module sandbox.engines.errors" in out, out
+        assert "unplaced package" not in out, out
+        assert "add an [exemptions] entry with its reason" in out, out
+        assert "move it into a service's package" in out, out
+
+
+def test_an_exempt_plain_module_passes_both(make_target, capsys) -> None:
+    root = make_target()
+    (root / "src/sandbox/engines/errors.py").write_text("class EngineError(Exception): ...\n")
+    engine = root / "src/sandbox/engines/pricing/engine.py"
+    engine.write_text(engine.read_text() + "from sandbox.engines.errors import EngineError\n")
+    layout = root / "service-layout.toml"
+    layout.write_text(
+        layout.read_text()
+        + '\n[exemptions.errors]\npackage = "sandbox.engines.errors"\nreason = "Shared."\n',
+        encoding="utf-8",
+    )
+    assert main(["config", "--root", str(root)]) == 0
+    for rules in ("composition-rules", "edge-rules"):
+        code, out = _check(root, rules, capsys)
+        assert code == 0, out

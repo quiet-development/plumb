@@ -8,7 +8,7 @@ layers (Client, Manager, Engine, ResourceAccess, Utility). Its design documents 
 |---|---|---|---|
 | `plumb config` | — | by hand, after a design document or the service layout changes | writes `importlinter.composition.toml` and `importlinter.edges.toml` |
 | `plumb config --check` | the config check | every PR | a stale config (exit 1, with a diff) |
-| `plumb imports` | the import-direction check: its own rules, before the composition rules | every PR | an escaping or dynamic import (exit 1); a refusal for an unread file or an unplaced package (exit 2) |
+| `plumb imports` | the import-direction check: its own rules, before the composition rules | every PR | an escaping or dynamic import (exit 1); a refusal for an unread file or an unplaced module (exit 2) |
 | `plumb check composition-rules` | the import-direction check: `plumb imports`, then lint-imports on the composition rules | every PR | what `plumb imports` reports, and imports the composition rules forbid (exit 1) |
 | `plumb check edge-rules` | the import-direction check: lint-imports on the edge rules | every PR (advisory until calibrated) | imports the edge rules forbid (exit 1) |
 | `plumb conformance <document>` | the conformance check | once per delivered map | a match, surplus or shortfall per finding, on three surfaces (exit 1 if any finding is not a match); the same refusals as `plumb imports` (exit 2) |
@@ -66,9 +66,11 @@ From `v0.5.0`, the Action runs `plumb check`, and `composition-rules` runs `plum
 `lint-imports` (see below); call `plumb check`, not raw `lint-imports`, outside the Action too. A
 contract whose protected package is not built yet is not checked (not a finding); conformance
 reports such a service as a modules shortfall unless it is stranded, as at `v0.4.0`. A tree
-with an unread file or an unplaced package is refused (exit 2) by `plumb check` and, from the
+with an unread file or an unplaced module is refused (exit 2) by `plumb check` and, from the
 same function, by `plumb conformance`, whose modules surface no longer reports an unplaced
-package as a surplus. An escaping or dynamic import
+module as a surplus. A plain module directly under a layer package that the layout does not
+place is an unplaced module and is refused; at `v0.4.0` it was silent when nothing imported
+it. A deliberately shared module takes an `[exemptions]` entry with its reason. An escaping or dynamic import
 fails the check (exit 1). `plumb imports` reads the root package only in the `python-path`
 folder: a target with its root package at the repo root sets `python-path: "."`, or the step
 refuses. `python-path` is now one folder, not a PYTHONPATH list: a value that names more than
@@ -94,11 +96,15 @@ it, on the graph `lint-imports` reads, before `lint-imports` runs (T2-D36). The 
 is the service layout's `root_package`, in the `python-path` folder.
 
 - **Unread file** (a refusal): a `.py` file under the target's package that is not a module in
-  the import graph, for example in a folder with no `__init__.py`. Put an `__init__.py` in every
-  folder under the root package.
-- **Unplaced package** (a refusal): a package under a layer that the service layout places as no
-  service, exemption or grouping package. The conformance check reports the same package as a
-  surplus; both call one function, `place_packages`, whose fourth group is `unplaced`.
+  the import graph, for example in a folder with no `__init__.py`. `plumb check` and
+  `plumb conformance` both refuse it (exit 2). Put an `__init__.py` in every folder under the
+  root package.
+- **Unplaced module** (a refusal): a module, a package or a plain `.py` file, directly under a
+  layer or grouping package that the service layout places as no service, exemption or grouping
+  package. `plumb check` and `plumb conformance` both refuse it (exit 2); both call one function,
+  `place_packages`, whose fourth group is `unplaced`. If it is a service, add its entry; if it is
+  shared on purpose, add an `[exemptions]` entry with its reason (its `package` key names a
+  module, so a plain `.py` file is allowed); otherwise move it into a service's package.
 - **Escaping import** (a forbidden import): an import in the target's package whose dotted name
   is not under the root package and, read folder by folder from the `python-path` folder or the
   repository root (with or without `__init__.py`), names a file in the repository, whatever
@@ -199,9 +205,9 @@ the record and the Markdown is rendered from it. Per surface, the record has `fi
 
 - **Modules** are scanned from each layer package down (T2-D22 (9)). Each package under it is
   a layout service package (stop: a surplus if no cleared or revising document declares it), an
-  exemption package from `[exemptions]` (stop), a grouping package, which is a proper ancestor
+  exemption from `[exemptions]` (stop), a grouping package, which is a proper ancestor
   of any package the layout places: a service, an exemption or the composition root (look inside
-  it; never a finding; T2-D22 (9) as amended 2026-12-21), or anything else, an unplaced package,
+  it; never a finding; T2-D22 (9) as amended 2026-12-21), or anything else, an unplaced module,
   which is refused before any surface runs (the refusal `plumb check` runs). What is
   declared is one rule, shared with `plumb config` (T2-D22 (10)): a declaring row in a cleared
   or revising document. A revising document's body is its last cleared revision.

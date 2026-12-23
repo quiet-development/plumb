@@ -17,13 +17,13 @@ class Site:
 class ImportsReport:
     package_dir: str  # the target's package, from the repo root
     unread_files: tuple[str, ...]  # refusal
-    unplaced_packages: tuple[str, ...]  # refusal
+    unplaced_modules: tuple[str, ...]  # refusal
     escaping_imports: tuple[Site, ...]  # finding: a forbidden import
     dynamic_imports: tuple[Site, ...]  # finding: a forbidden import
 
     @property
     def refused(self) -> bool:
-        return bool(self.unread_files or self.unplaced_packages)
+        return bool(self.unread_files or self.unplaced_modules)
 
     @property
     def ok(self) -> bool:

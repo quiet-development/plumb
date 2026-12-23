@@ -1,7 +1,7 @@
 """The import-direction step's own rules, run before lint-imports (T2-D36, T2-D39).
 
 Each fixture is a tree that `lint-imports` passes on the composition rules: the silent pass the
-rules assume away. `plumb imports` refuses an unread file or an unplaced package (exit 2) and
+rules assume away. `plumb imports` refuses an unread file or an unplaced module (exit 2) and
 reports an escaping or dynamic import as a forbidden import (exit 1).
 """
 
@@ -95,14 +95,14 @@ FIXTURES = [
     ),
     Fixture(
         # Case 3: two services in a package under a layer that the layout doesn't place.
-        "unplaced-package",
+        "unplaced-module",
         {
             "src/sandbox/engines/group/__init__.py": "",
             "src/sandbox/engines/group/a/__init__.py": "import sandbox.engines.group.b\n",
             "src/sandbox/engines/group/b/__init__.py": "",
         },
         REFUSAL,
-        ("unplaced package", "sandbox.engines.group", "service-layout.toml"),
+        ("unplaced module", "sandbox.engines.group", "service-layout.toml"),
     ),
 ]
 
