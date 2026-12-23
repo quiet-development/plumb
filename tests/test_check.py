@@ -562,13 +562,13 @@ def test_lint_imports_reads_the_package_plumb_read(make_target, capsys) -> None:
     assert "Contracts: 6 kept, 0 broken." in _check(root, "composition-rules", capsys)[1]
 
 
-def test_stranded_is_a_property_of_one_document_s_row(
+def test_stranded_is_read_across_every_declaring_document(
     declared_not_built: Path, make_document, tmp_path: Path, capsys
 ) -> None:
-    """The fifth review of plumb #7: refunds.md strands RefundsEngine, but refunds-2.md declares
-    it with a live increment, so that map expects it built. Its conformance reports the missing
-    package as a shortfall, and an edge to it from skeleton.md too; refunds.md's own check
-    still reads its stranded row as Not checked."""
+    """The fifth and sixth reviews of plumb #7 (T2-D48 (5) as amended): refunds.md strands
+    RefundsEngine, but refunds-2.md declares it with a live increment, so it is expected built.
+    Every report gives the missing package one verdict, a shortfall: refunds-2.md's and
+    refunds.md's modules surfaces, and skeleton.md's edge to it."""
     _strand(declared_not_built)
     make_document(
         declared_not_built,
@@ -593,5 +593,9 @@ def test_stranded_is_a_property_of_one_document_s_row(
     assert ("shortfall", "OrderingManager", "RefundsEngine") in {
         (f["finding"], f["service"], f["subject"]) for f in surfaces["call_edges"]["findings"]
     }, out
-    _, surfaces, out = conformance("refunds")
-    assert [n["service"] for n in surfaces["modules"]["not_checked"]] == ["RefundsEngine"], out
+    code, surfaces, out = conformance("refunds")
+    assert code == 1, out
+    assert ("shortfall", "RefundsEngine") in {
+        (f["finding"], f["service"]) for f in surfaces["modules"]["findings"]
+    }, out
+    assert surfaces["modules"]["not_checked"] == [], out

@@ -72,12 +72,13 @@ class SurfacesEngine:
         declaring = [row for row in document.services if row.calls is not None]
         in_force = (*documents, document)
         declared = declared_services(in_force)
+        stranded = _stranded(in_force)
         return ConformanceReport(
             document=document.path,
             map=document.map,
             surfaces={
-                MODULES: _modules(declaring, layout, code, declared),
-                CALL_EDGES: _call_edges(declaring, layout, code, _stranded(in_force)),
+                MODULES: _modules(declaring, layout, code, declared, stranded),
+                CALL_EDGES: _call_edges(declaring, layout, code, stranded),
                 OPERATIONS: _operations(document, in_force, layout, code, contract_modules),
             },
         )
@@ -93,9 +94,9 @@ def _built(layout: ServiceLayout, code: CodeGraph, name: str) -> LayoutService |
 
 
 def _stranded(documents: Iterable[DesignDocument]) -> frozenset[str]:
-    """The services every in-force document that declares them has stranded. Stranding is a
-    property of one document's row: a service another map declares live is expected built
-    (the fifth review of plumb #7)."""
+    """The services every in-force document that declares them has stranded (T2-D48 (5), as
+    amended): a service another map declares live is expected built. The one reader of
+    `row.stranded`; every surface takes this set."""
     flags: dict[str, list[bool]] = {}
     for d in documents:
         for row in d.services:
@@ -105,18 +106,22 @@ def _stranded(documents: Iterable[DesignDocument]) -> frozenset[str]:
 
 
 def _modules(
-    declaring: list[ServiceRow], layout: ServiceLayout, code: CodeGraph, declared: frozenset[str]
+    declaring: list[ServiceRow],
+    layout: ServiceLayout,
+    code: CodeGraph,
+    declared: frozenset[str],
+    stranded: frozenset[str],
 ) -> Surface:
     """A declared service with no package is a shortfall: conformance runs on a delivered map,
     where "not built yet" (T2-D47, the per-PR check) no longer holds (Juval, 2026-12-21). The
-    one exception is a service this document strands, which it says may never have been built."""
+    one exception is a stranded service (`_stranded`), which may never have been built."""
     findings, not_checked = [], []
     for row in declaring:
         built = _built(layout, code, row.service)
         entry = layout.service(row.service)
         if isinstance(built, LayoutService):
             findings.append(Finding(MATCH, row.service, built.package))
-        elif entry and row.stranded:
+        elif entry and row.service in stranded:
             not_checked.append(NotChecked(row.service, f"{built.reason}; {STRANDED}"))
         else:
             subject = entry.package if entry else ""
