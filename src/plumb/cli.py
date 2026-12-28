@@ -43,11 +43,12 @@ def main(argv: list[str] | None = None) -> int:
     imports.add_argument(
         "--python-path", default="src", help="the root package's folder, relative to --root"
     )
-    check = commands.add_parser(
-        "check",
-        help="the import-direction check: lint-imports on the composition or edge rules; "
-        "composition-rules runs `plumb imports` first",
+    check_text = (
+        "the import-direction check: lint-imports on the composition or edge rules. Both rules "
+        "first run the refusals (exit 2) of `plumb imports`; only composition-rules also "
+        "reports escaping and dynamic imports (exit 1)"
     )
+    check = commands.add_parser("check", help=check_text, description=check_text)
     check.add_argument("rules", choices=sorted(RULES), help="which rules")
     check.add_argument("--root", type=Path, default=Path.cwd(), help="target repo root")
     check.add_argument(

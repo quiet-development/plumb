@@ -5,9 +5,9 @@ inputs:
     description: >-
       `config` runs the config check (`plumb config --check`). `composition-rules` and
       `edge-rules` run the import-direction check (`plumb check`: lint-imports on the
-      composition rules or on the edge rules); `composition-rules` first runs `plumb imports`,
-      which refuses an unread file or an unplaced or unlisted module and finds escaping and
-      dynamic imports.
+      composition rules or on the edge rules). Both first run the refusals of `plumb imports`
+      (exit 2): an unread file, an unplaced module or an unlisted module. Only
+      `composition-rules` also finds escaping and dynamic imports (exit 1).
     required: true
   root:
     description: The target repo root, relative to the workspace.
@@ -33,8 +33,9 @@ runs:
       run: |
         case "$CHECK" in
           config) uvx --from "$GITHUB_ACTION_PATH" plumb config --check ;;
-          # `plumb check` runs `plumb imports` before lint-imports on the composition rules, and
-          # skips a contract whose protected package is not built yet (T2-D36, T2-D47).
+          # `plumb check` runs the refusals of `plumb imports` before lint-imports on both rules
+          # (its findings on the composition rules only), and skips a contract whose protected
+          # package is not built yet (T2-D36, T2-D47).
           composition-rules|edge-rules)
             uvx --from "$GITHUB_ACTION_PATH" plumb check "$CHECK" --python-path "$PYTHON_PATH" ;;
           *) echo "plumb action: unknown check '$CHECK' (config, composition-rules, edge-rules)"; exit 2 ;;

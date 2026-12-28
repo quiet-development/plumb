@@ -10,7 +10,7 @@ layers (Client, Manager, Engine, ResourceAccess, Utility). Its design documents 
 | `plumb config --check` | the config check | every PR | a stale config (exit 1, with a diff) |
 | `plumb imports` | the import-direction check: its own rules, before the composition rules | every PR | an escaping or dynamic import (exit 1); a refusal for an unread file, an unplaced module or an unlisted module (exit 2) |
 | `plumb check composition-rules` | the import-direction check: `plumb imports`, then lint-imports on the composition rules | every PR | what `plumb imports` reports, and imports the composition rules forbid (exit 1) |
-| `plumb check edge-rules` | the import-direction check: lint-imports on the edge rules | every PR (advisory until calibrated) | imports the edge rules forbid (exit 1) |
+| `plumb check edge-rules` | the import-direction check: the refusals of `plumb imports`, then lint-imports on the edge rules | every PR (advisory until calibrated) | the refusals of `plumb imports` (exit 2), and imports the edge rules forbid (exit 1) |
 | `plumb conformance <document>` | the conformance check | once per delivered map | a match, surplus or shortfall per finding, on three surfaces (exit 1 if any finding is not a match); the same refusals as `plumb imports` (exit 2) |
 
 Exit codes for `plumb`: 0 ok; 1 a finding (a stale config, a forbidden import, a broken

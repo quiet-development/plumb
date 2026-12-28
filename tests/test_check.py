@@ -664,3 +664,18 @@ def test_an_exempt_plain_module_passes_both(make_target, capsys) -> None:
     for rules in ("composition-rules", "edge-rules"):
         code, out = _check(root, rules, capsys)
         assert code == 0, out
+
+
+def test_the_docs_say_edge_rules_also_refuses(capsys) -> None:
+    """Review 7, F3: edge-rules runs the refusals too (exit 2); the help, action.yml and
+    the README said only composition-rules did."""
+    with pytest.raises(SystemExit):
+        main(["check", "--help"])
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "Both rules first run the refusals (exit 2)" in help_text, help_text
+    root = Path(__file__).resolve().parents[1]
+    action = " ".join((root / "action.yml").read_text(encoding="utf-8").split())
+    assert "Both first run the refusals of `plumb imports` (exit 2)" in action, action
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    row = next(line for line in readme.splitlines() if line.startswith("| `plumb check edge"))
+    assert "(exit 2)" in row, row
