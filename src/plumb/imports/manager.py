@@ -34,8 +34,23 @@ class ImportsManager:
             self._lint.read(config_file), layout, source.graph_modules
         )
         if missing:
-            raise PlumbError(
-                f"{config_file}: {', '.join(missing)} not in the import graph and in no layout "
-                "service package that is not built yet; check the service layout's names"
-            )
+            raise PlumbError(_missing(config_file, missing, set(layout.layer_packages.values())))
         return RulesReport(skipped, self._lint.run(config))
+
+
+def _missing(config_file: str, missing: tuple[str, ...], layer_packages: set[str]) -> str:
+    """One remedy per kind of missing module: a [layers] package has no folder; any other
+    name is not in the code under that name (review 7, F9)."""
+    layers = [m for m in missing if m in layer_packages]
+    names = [m for m in missing if m not in layer_packages]
+    lines = [
+        f"{config_file}: layer package {m} does not exist; create it (a folder with an "
+        "__init__.py) or fix its name in [layers]"
+        for m in layers
+    ]
+    if names:
+        lines.append(
+            f"{config_file}: {', '.join(names)} not in the import graph and in no layout "
+            "service package that is not built yet; check the service layout's names"
+        )
+    return "\n".join(lines)

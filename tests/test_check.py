@@ -396,6 +396,21 @@ def test_a_missing_layer_package_is_a_refusal(make_target) -> None:
     assert missing == ("sandbox.utilities",)
 
 
+def test_a_missing_layer_package_says_to_create_it(make_target, capsys) -> None:
+    """Review 7, F9: a [layers] package with no folder is no misnamed service; the remedy
+    is to create it or fix its name in [layers], not "check the service layout's names"."""
+    import shutil
+
+    root = make_target()
+    shutil.rmtree(root / "src" / "sandbox" / "utilities")
+    assert main(["config", "--root", str(root)]) == 0
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 2, out
+    assert "layer package sandbox.utilities does not exist" in out, out
+    assert "create it (a folder with an __init__.py) or fix its name in [layers]" in out, out
+    assert "check the service layout's names" not in out, out
+
+
 def test_a_config_plumb_can_t_read_is_a_refusal(make_target, capsys) -> None:
     root = make_target()
     (root / EDGES).write_bytes(b"\xff\xfe not utf-8\n")
