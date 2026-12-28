@@ -15,11 +15,13 @@ from plumb.inputs.contracts import NamedFile, PlumbError, Source, SourceFile
 
 
 class SourceAccess:
-    def __init__(self, root: Path, python_path: str) -> None:
+    def __init__(self, root: Path, python_path: str, *, remedy: str) -> None:
         """`python_path` is one folder, relative to `root` or absolute; the CLI refuses a
-        `--python-path` that lists more than one."""
+        `--python-path` that lists more than one. `remedy` ends the refusal when the root
+        package is not there: each caller chose the folder its own way (review 7, F8)."""
         self._root = root
         self._path = (root / python_path).resolve()
+        self._remedy = remedy
 
     def read(self, root_package: str, *, parse: bool) -> Source:
         """The package's files and grimp's graph. `parse` only for the findings: the refusals
@@ -29,8 +31,7 @@ class SourceAccess:
         package_dir = self._path.joinpath(*root_package.split("."))
         if not package_dir.is_dir():
             raise PlumbError(
-                f"{root_package}: no package folder at {self._rel(package_dir)}; set the "
-                "python-path input to the folder that holds it (`.` for the repo root)"
+                f"{root_package}: no package folder at {self._rel(package_dir)}; {self._remedy}"
             )
         segments = root_package.split(".")
         for depth in range(1, len(segments)):

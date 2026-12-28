@@ -575,7 +575,7 @@ def test_a_graph_module_with_no_file_is_an_unlisted_module(make_target) -> None:
 
     root = make_target()
     layout = ServiceLayoutAccess(root).read()
-    read = SourceAccess(root, "src").read("sandbox", parse=False)
+    read = SourceAccess(root, "src", remedy="").read("sandbox", parse=False)
     ghost = "sandbox.engines.pricing.ghost"
     refused = refusals(layout, Source(read.package_dir, read.files, read.graph_modules | {ghost}))
     assert refused

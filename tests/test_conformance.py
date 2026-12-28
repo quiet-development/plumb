@@ -725,3 +725,17 @@ def test_a_target_whose_path_holds_a_colon_is_read(tmp_path: Path) -> None:
     shutil.copytree(TARGET, root)
     code, _ = _check(root)
     assert code == 0
+
+
+def test_a_package_in_no_folder_conformance_reads_gives_conformance_s_remedy(
+    make_target, capsys
+) -> None:
+    """Review 7, F8: the message told the user to set the python-path input, which
+    `plumb conformance` does not have. It reads the root package from src/ or the repo root."""
+    root = make_target()
+    (root / "src").rename(root / "lib")
+    code = main(["conformance", DOC, "--root", str(root)])
+    err = capsys.readouterr().err
+    assert code == 2, err
+    assert "python-path" not in err, err
+    assert "plumb conformance reads the root package from src/ or the repo root" in err, err

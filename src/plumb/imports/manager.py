@@ -13,7 +13,11 @@ from plumb.inputs.source_access import SourceAccess
 class ImportsManager:
     def __init__(self, root: Path, python_path: str) -> None:
         self._layout = ServiceLayoutAccess(root)
-        self._source = SourceAccess(root, python_path)
+        self._source = SourceAccess(
+            root,
+            python_path,
+            remedy="set the python-path input to the folder that holds it (`.` for the repo root)",
+        )
         self._rules = ImportRulesEngine()
         self._lint = LintAccess(root, python_path)
 

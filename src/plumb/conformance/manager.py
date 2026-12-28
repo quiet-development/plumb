@@ -28,7 +28,12 @@ class ConformanceManager:
         documents = self._documents.read_all()
         # The same reading step and refusals as `plumb check` (Juval, 2026-12-21): a tree with
         # an unread file or an unplaced or unlisted module can't be classified, so nothing is.
-        source = SourceAccess(self._root, str(self._code.folder(layout.root_package)))
+        source = SourceAccess(
+            self._root,
+            str(self._code.folder(layout.root_package)),
+            remedy="plumb conformance reads the root package from src/ or the repo root: "
+            "move it to one of them",
+        )
         refused = refusals(layout, source.read(layout.root_package, parse=False))
         if refused:
             raise PlumbError(
