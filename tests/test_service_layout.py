@@ -98,3 +98,12 @@ def test_peers_and_grouped_services_are_accepted(make_target: Target, layer: str
 
     assert main(["config", "--root", str(root)]) == 0
     assert _run(root, "config") == 0
+
+
+def test_built_is_whether_the_package_is_in_the_graph() -> None:
+    """One owner of "not built" (T2-D47): `plumb check` and conformance both call it."""
+    from plumb.inputs.contracts import LayoutService
+
+    service = LayoutService("RefundsEngine", "Engine", "sandbox.engines.refunds", None, {})
+    assert service.built(frozenset({"sandbox", "sandbox.engines.refunds"}))
+    assert not service.built(frozenset({"sandbox", "sandbox.engines.refunds.contract"}))

@@ -88,7 +88,7 @@ def _built(layout: ServiceLayout, code: CodeGraph, name: str) -> LayoutService |
     service = layout.service(name)
     if service is None:
         return NotChecked(name, f"no [services.{name}] in {LAYOUT_FILE}")
-    if service.package not in code.modules:
+    if not service.built(code.modules):
         return NotChecked(name, f"package {service.package} not built")
     return service
 

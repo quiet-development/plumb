@@ -25,6 +25,11 @@ class LayoutService:
     contract: str | None  # a Client has no contract module
     bindings: dict[str, str]  # contract -> class in the contract module (T2-D20 (1))
 
+    def built(self, modules: Iterable[str]) -> bool:
+        """Whether the service's package is in the graph. The one test of "not built" (a service
+        declared before its package exists, T2-D47): `plumb check` and conformance both ask it."""
+        return self.package in modules
+
 
 @dataclass(frozen=True, slots=True)
 class ReasonedPackage:

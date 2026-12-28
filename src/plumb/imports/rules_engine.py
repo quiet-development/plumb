@@ -63,7 +63,7 @@ class ImportRulesEngine:
         exist. Any other missing module, such as a misnamed contract module, is returned as
         input the check can't evaluate.
         """
-        unbuilt = [s.package for s in layout.services if s.package not in modules]
+        unbuilt = [s.package for s in layout.services if not s.built(modules)]
         settings = config.get("tool", {}).get("importlinter", {})
         kept, skipped, missing = [], [], []
 
