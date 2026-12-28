@@ -534,3 +534,21 @@ def test_a_file_plumb_s_python_can_t_parse_names_that_python(make_target, capsys
     python = f"{sys.version_info.major}.{sys.version_info.minor}"
     assert f"can't parse it with Python {python}, the Python plumb runs on" in err, err
     assert "uvx --python <version>" in err, err
+
+
+# The seventh review of plumb #7 (T2-plumb-rq-r7).
+
+
+def test_a_package_folder_plumb_cannot_list_is_a_refusal(make_target, capsys) -> None:
+    """grimp skips a folder it can't list, and so did the package's own listing: a forbidden
+    import in it passed both rules (exit 0). The listing now refuses, as the walk does."""
+    root = make_target()
+    impl = "src/sandbox/engines/pricing/impl"
+    _apply(root, {f"{impl}/__init__.py": "", f"{impl}/x.py": "import importlib\n"})
+    (root / impl).chmod(0)
+    try:
+        code, out = _step(root, capsys)
+    finally:
+        (root / impl).chmod(0o755)
+    assert code == REFUSAL, out
+    assert "impl" in out and "can't read" in out, out

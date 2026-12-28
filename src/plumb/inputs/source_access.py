@@ -48,11 +48,7 @@ class SourceAccess:
         top = root_package.partition(".")[0]
         if root_package in sys.modules or getattr(sys.modules.get(top), "__file__", None):
             raise PlumbError(f"{top}: plumb has a module of that name loaded; rename it")
-        files = tuple(
-            self._file(f, parse)
-            for f in sorted(package_dir.rglob("*.py"))
-            if "__pycache__" not in f.parts
-        )
+        files = tuple(self._file(f, parse) for f in _listed(package_dir))
         return Source(self._rel(package_dir), files, self._graph(root_package))
 
     def in_repo(self, names: frozenset[str]) -> dict[str, NamedFile]:
@@ -176,6 +172,22 @@ def _entry(path: Path, entries: frozenset[str], root: Path, kind) -> bool:
     except RuntimeError:  # a link loop: Python can't load it either
         return False
     return _is(path, kind)
+
+
+def _listed(package_dir: Path) -> list[Path]:
+    """Every `.py` entry under the package, as `rglob("*.py")` gives them (a folder named `*.py`
+    included, so `_file` refuses it; links to folders not followed), but a folder plumb can't
+    list is a refusal: grimp skips it too, so no rule would read its files (the seventh review
+    of plumb #7)."""
+
+    def refuse(exc: OSError) -> None:
+        raise PlumbError(f"{exc.filename}: can't read it: {exc.strerror}")
+
+    found = []
+    for folder, folders, names in os.walk(package_dir, onerror=refuse):
+        folders[:] = [f for f in folders if f != "__pycache__"]
+        found += [Path(folder, n) for n in (*folders, *names) if n.endswith(".py")]
+    return sorted(found)
 
 
 def _entries(folder: Path) -> frozenset[str]:
