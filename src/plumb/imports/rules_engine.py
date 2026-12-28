@@ -1,8 +1,9 @@
 """The import-direction step's own rules (T2-D36). The composition and edge rules are true only if
 what they assume holds; these rules check it, on the same graph lint-imports reads.
 
-An unread file and an unplaced module are refusals: the rules can't evaluate the tree. An
-escaping import and a dynamic import are forbidden imports, which no exemption allows.
+An unread file, an unplaced module and an unlisted module are refusals: the rules can't evaluate
+the tree. An escaping import and a dynamic import are forbidden imports, which no exemption
+allows.
 """
 
 import ast
@@ -41,11 +42,9 @@ class ImportRulesEngine:
     ) -> ImportsReport:
         """With `findings=False`, the refusals only, on a source read without parsing."""
         root = layout.root_package
-        refused = refusals(layout, source)
         return ImportsReport(
             package_dir=source.package_dir,
-            unread_files=refused.unread_files,
-            unplaced_modules=refused.unplaced_modules,
+            refusals=refusals(layout, source),
             escaping_imports=tuple(_escaping(source.files, root, in_repo)) if findings else (),
             dynamic_imports=tuple(s for f in source.files for s in _dynamic(f)) if findings else (),
         )

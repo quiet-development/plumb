@@ -186,27 +186,41 @@ class Refusals:
 
     unread_files: tuple[str, ...]  # a `.py` file under the package that is not in the graph
     unplaced_modules: tuple[str, ...]  # `place_packages`' fourth group
+    unlisted_modules: tuple[str, ...]  # a graph module plumb's listing has no file for
 
     def __bool__(self) -> bool:
-        return bool(self.unread_files or self.unplaced_modules)
+        return bool(self.unread_files or self.unplaced_modules or self.unlisted_modules)
 
     def lines(self) -> list[str]:
-        return [
-            f"unread file {path}: not a module in the import graph, so no rule reads it. "
-            "Put an __init__.py in every folder under the root package"
-            for path in self.unread_files
-        ] + [
-            f"unplaced module {module}: {LAYOUT_FILE} places it as no service, exemption "
-            "or grouping package. If it is a service, add its entry; if it is shared on "
-            "purpose, add an [exemptions] entry with its reason; otherwise move it into "
-            "a service's package"
-            for module in self.unplaced_modules
-        ]
+        return (
+            [
+                f"unread file {path}: not a module in the import graph, so no rule reads it. "
+                "Put an __init__.py in every folder under the root package"
+                for path in self.unread_files
+            ]
+            + [
+                f"unplaced module {module}: {LAYOUT_FILE} places it as no service, exemption "
+                "or grouping package. If it is a service, add its entry; if it is shared on "
+                "purpose, add an [exemptions] entry with its reason; otherwise move it into "
+                "a service's package"
+                for module in self.unplaced_modules
+            ]
+            + [
+                f"unlisted module {module}: in the import graph, but plumb lists no file for it, "
+                "so plumb's rules don't read it. A linked folder under the root package is the "
+                "usual cause: make it a real folder"
+                for module in self.unlisted_modules
+            ]
+        )
 
 
 def refusals(layout: ServiceLayout, source: Source) -> Refusals:
-    """The one rule for a tree the checks can't evaluate; both checks call it."""
+    """The one rule for a tree the checks can't evaluate; both checks call it. The file list
+    and the graph are compared both ways, so plumb's rules read what lint-imports reads
+    (T2-D36, T2-D51): grimp gives no file per module, so the list can't be built from it."""
+    listed = {f.module for f in source.files}
     return Refusals(
         unread_files=tuple(f.path for f in source.files if f.module not in source.graph_modules),
         unplaced_modules=place_packages(layout, source.graph_modules).unplaced,
+        unlisted_modules=tuple(sorted(source.graph_modules - listed)),
     )

@@ -552,3 +552,65 @@ def test_a_package_folder_plumb_cannot_list_is_a_refusal(make_target, capsys) ->
         (root / impl).chmod(0o755)
     assert code == REFUSAL, out
     assert "impl" in out and "can't read" in out, out
+
+
+# T2-D51 (T2-plumb-rq-r7b): plumb's own rules read what grimp reads. A module in the graph
+# under the root package with no file in plumb's listing is an unlisted module (Eric).
+
+IMPL = "src/sandbox/engines/pricing/impl"
+DYNAMIC_X = 'import importlib\n\nimportlib.import_module("os")\n'
+
+
+def _composition(root: Path, capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
+    code = main(["check", "composition-rules", "--root", str(root), "--python-path", "src"])
+    out = capsys.readouterr()
+    return code, out.out + out.err
+
+
+def test_a_graph_module_with_no_file_is_an_unlisted_module(make_target) -> None:
+    """Juval's test: no link in the input, so only the two-way check passes it."""
+    from plumb.inputs.contracts import Source, refusals
+    from plumb.inputs.service_layout_access import ServiceLayoutAccess
+    from plumb.inputs.source_access import SourceAccess
+
+    root = make_target()
+    layout = ServiceLayoutAccess(root).read()
+    read = SourceAccess(root, "src").read("sandbox", parse=False)
+    ghost = "sandbox.engines.pricing.ghost"
+    refused = refusals(layout, Source(read.package_dir, read.files, read.graph_modules | {ghost}))
+    assert refused
+    assert refused.unlisted_modules == (ghost,)
+    assert [line for line in refused.lines() if line.startswith(f"unlisted module {ghost}: ")]
+
+
+def test_a_folder_linked_from_outside_src_is_an_unlisted_module(make_target, capsys) -> None:
+    """The probe: grimp follows the link, plumb's listing does not, so a dynamic import there
+    passed composition-rules (exit 0)."""
+    root = make_target()
+    _apply(root, {"shared_impl/__init__.py": "", "shared_impl/x.py": DYNAMIC_X})
+    (root / IMPL).symlink_to("../../../../shared_impl", target_is_directory=True)
+    code, out = _composition(root, capsys)
+    assert code == REFUSAL, out
+    assert "unlisted module sandbox.engines.pricing.impl.x: " in out, out
+
+
+def test_a_folder_linked_inside_src_is_an_unlisted_module(make_target, capsys) -> None:
+    """A link to a sibling folder under the package: the refusal must not rest on the
+    target being outside the repo or the python path."""
+    root = make_target()
+    shared = "src/sandbox/engines/pricing/shared"
+    _apply(root, {f"{shared}/__init__.py": "", f"{shared}/x.py": "X = 1\n"})
+    (root / IMPL).symlink_to("shared", target_is_directory=True)
+    code, out = _composition(root, capsys)
+    assert code == REFUSAL, out
+    assert "unlisted module sandbox.engines.pricing.impl.x: " in out, out
+    assert "unlisted module sandbox.engines.pricing.shared" not in out, out
+
+
+def test_the_same_file_in_a_real_folder_is_still_a_finding(make_target, capsys) -> None:
+    root = make_target()
+    _apply(root, {f"{IMPL}/__init__.py": "", f"{IMPL}/x.py": DYNAMIC_X})
+    code, out = _composition(root, capsys)
+    assert code == FINDING, out
+    assert "dynamic import (importlib.import_module)" in out, out
+    assert "unlisted module" not in out, out
