@@ -56,12 +56,12 @@ class ImportRulesEngine:
         """The config lint-imports can evaluate on this tree (T2-D47), the contracts not checked,
         and the modules it can't evaluate (a refusal).
 
-        lint-imports gets only modules in the graph. A missing allowed importer is dropped: it
-        imports nothing, so no verdict changes. A missing protected module in a layout service
-        package that is not built (a service declared before its package exists) is dropped,
-        and a contract left with none is not checked: nothing can import a module that doesn't
-        exist. Any other missing module, such as a misnamed contract module, is returned as
-        input the check can't evaluate.
+        lint-imports gets only modules in the graph. A missing module in a layout service
+        package that is not built (a service declared before its package exists) is dropped:
+        as an allowed importer it imports nothing, and a contract left with no protected module
+        is not checked, since nothing can import a module that doesn't exist. Any other missing
+        module, such as a misnamed composition root, exemption or contract module, is returned
+        as input the check can't evaluate (T2-D50).
         """
         unbuilt = [s.package for s in layout.services if not s.built(modules)]
         settings = config.get("tool", {}).get("importlinter", {})
@@ -73,7 +73,13 @@ class ImportRulesEngine:
         for contract in settings.get("contracts", []):
             contract = dict(contract)
             if "allowed_importers" in contract:
-                contract["allowed_importers"] = present(contract["allowed_importers"])
+                importers = contract["allowed_importers"]
+                contract["allowed_importers"] = present(importers)
+                missing += [
+                    m
+                    for m in importers
+                    if m not in contract["allowed_importers"] and not _in_any(m, unbuilt)
+                ]
             if "protected_modules" in contract:
                 protected = contract["protected_modules"]
                 unbuilt_here = [m for m in protected if _in_any(m, unbuilt)]

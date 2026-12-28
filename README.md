@@ -22,7 +22,8 @@ through a map (T2-D47). `plumb config` still writes its contracts, so the config
 when the package lands. `plumb check` skips a contract whose protected modules are all in a
 layout service package that is not in the import graph, and prints it as "not checked (not a
 finding)"; it drops a declared importer in such a package, which imports nothing. Any other
-missing module (a misnamed contract module) is not skipped: lint-imports stops on it.
+missing module (a misnamed composition root, exemption or contract module) is not skipped: it
+is a refusal (exit 2) that names it.
 Conformance runs once per delivered map, where that state no longer holds: it reports a declared
 service with no package as a modules shortfall, and an edge to it as a call-edges shortfall
 (T2-D47 as amended 2026-12-21). The one exception is a stranded service (its `Introduced in`

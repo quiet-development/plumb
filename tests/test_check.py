@@ -299,7 +299,9 @@ def test_an_edge_to_a_stranded_callee_never_built_is_not_checked(
 # The review of c5f8b6c: the rule, not the cases. lint-imports gets only modules in the graph.
 
 
-def test_an_unbuilt_exemption_importer_is_dropped(make_target, capsys) -> None:
+def test_an_absent_exemption_importer_is_a_refusal(make_target, capsys) -> None:
+    """An exemption answers code that exists; absent, it is misnamed or stale, not a mid-map
+    state (T2-D50, Juval). f31344e dropped it; only an unbuilt service package is dropped."""
     root = make_target()
     layout = root / "service-layout.toml"
     layout.write_text(
@@ -310,7 +312,22 @@ def test_an_unbuilt_exemption_importer_is_dropped(make_target, capsys) -> None:
     assert main(["config", "--root", str(root)]) == 0
     assert "sandbox.utilities.shared" in (root / EDGES).read_text()
     code, out = _check(root, "edge-rules", capsys)
-    assert code == 0, out
+    assert code == 2, out
+    assert "sandbox.utilities.shared not in the import graph" in out, out
+
+
+def test_a_misnamed_composition_root_is_a_refusal(make_target, capsys) -> None:
+    """Review 7, F5: a missing importer outside an unbuilt service package was dropped, so
+    edge-rules broke every implementation contract (exit 1) instead of naming it (T2-D50)."""
+    root = make_target()
+    layout = root / "service-layout.toml"
+    layout.write_text(
+        layout.read_text().replace('"sandbox.composition"', '"sandbox.composer"'), encoding="utf-8"
+    )
+    assert main(["config", "--root", str(root)]) == 0
+    code, out = _check(root, "edge-rules", capsys)
+    assert code == 2, out
+    assert "sandbox.composer not in the import graph" in out, out
 
 
 def test_a_partly_unbuilt_protected_list_keeps_the_built_module(
