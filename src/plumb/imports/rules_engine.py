@@ -23,6 +23,11 @@ DYNAMIC = frozenset(
         "importlib.util.spec_from_loader",
         "importlib.util.module_from_spec",
         "importlib.util.LazyLoader",
+        "importlib.machinery.SourceFileLoader",
+        "importlib.machinery.SourcelessFileLoader",
+        "importlib.machinery.ExtensionFileLoader",
+        "runpy.run_module",
+        "runpy.run_path",
     }
 )
 

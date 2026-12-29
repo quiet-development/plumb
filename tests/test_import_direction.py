@@ -23,6 +23,7 @@ from plumb.cli import main
 Lint = Callable[[Path, str], subprocess.CompletedProcess[str]]
 COMPOSITION = "importlinter.composition.toml"
 ENGINE = "src/sandbox/engines/pricing/engine.py"
+MANAGER = "src/sandbox/managers/ordering/loader.py"  # a new file in a Manager
 SHEBANG = "#!/usr/bin/env python\n"
 REFUSAL, FINDING = 2, 1
 
@@ -92,6 +93,55 @@ FIXTURES = [
         },
         FINDING,
         ("dynamic import", "importlib.util.spec_from_file_location"),
+    ),
+    # The eighth review of 066a8c2, F5 (T2-D55): loaders and runpy load a file by path.
+    Fixture(
+        "dynamic-source-file-loader",
+        {
+            MANAGER: "import importlib.machinery\n"
+            f'importlib.machinery.SourceFileLoader("x", "{ENGINE}").load_module()\n'
+        },
+        FINDING,
+        ("dynamic import", "importlib.machinery.SourceFileLoader", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-source-file-loader-aliased",
+        {
+            MANAGER: "from importlib.machinery import SourceFileLoader\n"
+            f'SourceFileLoader("x", "{ENGINE}").load_module()\n'
+        },
+        FINDING,
+        ("dynamic import", "importlib.machinery.SourceFileLoader", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-sourceless-file-loader",
+        {
+            MANAGER: "import importlib.machinery as m\n"
+            'm.SourcelessFileLoader("x", "engine.pyc").load_module()\n'
+        },
+        FINDING,
+        ("dynamic import", "importlib.machinery.SourcelessFileLoader", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-extension-file-loader",
+        {
+            MANAGER: "from importlib import machinery\n"
+            'machinery.ExtensionFileLoader("x", "engine.so").load_module()\n'
+        },
+        FINDING,
+        ("dynamic import", "importlib.machinery.ExtensionFileLoader", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-runpy-run-module",
+        {MANAGER: 'import runpy\nrunpy.run_module("sandbox.engines.pricing.engine")\n'},
+        FINDING,
+        ("dynamic import", "runpy.run_module", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-runpy-run-path",
+        {MANAGER: f'from runpy import run_path\nrun_path("{ENGINE}")\n'},
+        FINDING,
+        ("dynamic import", "runpy.run_path", f"{MANAGER}:2"),
     ),
     Fixture(
         # Case 3: two services in a package under a layer that the layout doesn't place.
@@ -614,3 +664,18 @@ def test_the_same_file_in_a_real_folder_is_still_a_finding(make_target, capsys) 
     assert code == FINDING, out
     assert "dynamic import (importlib.import_module)" in out, out
     assert "unlisted module" not in out, out
+
+
+def test_a_manager_loading_an_engine_by_path_fails_composition_rules(make_target, capsys) -> None:
+    """The eighth review's F5 probe: it passed composition-rules (exit 0)."""
+    root = make_target()
+    _apply(
+        root,
+        {
+            MANAGER: "import importlib.machinery\n"
+            f'importlib.machinery.SourceFileLoader("x", "{ENGINE}").load_module()\n'
+        },
+    )
+    code, out = _composition(root, capsys)
+    assert code == FINDING, out
+    assert "dynamic import (importlib.machinery.SourceFileLoader)" in out, out

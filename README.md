@@ -128,7 +128,8 @@ is the service layout's `root_package`, in the `python-path` folder.
   crossed a folder with no `__init__.py`, it says to rename that folder or fix the import. Adding
   `__init__.py` does not fix it (T2-D43, as restated 2026-12-21).
 - **Dynamic import** (a forbidden import): an import in the target's package made by a call
-  (`importlib.import_module`, `__import__`, an `importlib.util` loader) rather than an import
+  (`importlib.import_module`, `__import__`, an `importlib.util` loader, an
+  `importlib.machinery` file loader, `runpy.run_module`, `runpy.run_path`) rather than an import
   statement. Only these named forms are found; `getattr(importlib, name)` gets past them.
 
 No exemption allows an escaping or dynamic import. A refusal stops the step before
