@@ -728,3 +728,36 @@ def test_a_hyphen_in_a_file_name_in_a_package_is_not_refused(make_target, capsys
     _apply(root, {f"{ENGINES}/pricing/price-rules.py": "X = 1\n"})
     code, out = _composition(root, capsys)
     assert code == 0, out
+
+
+# The eighth review of 066a8c2, F6 (T2-D55): a listed file is shown by its listed path, and one
+# that links out of the repository is a refusal.
+
+COMPAT = "src/sandbox/engines/pricing/compat.py"
+VENDORED = 'import importlib\nimportlib.import_module("x")\n'
+
+
+def test_a_linked_file_is_named_by_its_listed_path(make_target, capsys) -> None:
+    """It said `vendor/compat.py:2`, the link's target, while its module came from the link."""
+    root = make_target()
+    _apply(root, {"vendor/compat.py": VENDORED})
+    (root / COMPAT).symlink_to("../../../../vendor/compat.py")
+    code, out = _composition(root, capsys)
+    assert code == FINDING, out
+    assert f"{COMPAT}:2" in out, out
+    assert "vendor/compat.py" not in out, out
+
+
+def test_a_file_linked_from_outside_the_repo_is_a_refusal(make_target, tmp_path, capsys) -> None:
+    """It said "<abs> resolves outside the repo root <abs>"."""
+    root = make_target()
+    outside = tmp_path / "outside.py"
+    outside.write_text(VENDORED, encoding="utf-8")
+    (root / COMPAT).symlink_to(outside)
+    code, out = _composition(root, capsys)
+    assert code == REFUSAL, out
+    assert (
+        f"{COMPAT}: links outside the repository, and plumb reads only the repository tree: "
+        "make it a real file"
+    ) in out, out
+    assert str(tmp_path) not in out, out

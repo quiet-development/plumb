@@ -82,18 +82,28 @@ class SourceAccess:
         parts = path.resolve().relative_to(self._path).with_suffix("").parts
         return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
+    def _shown(self, path: Path) -> str:
+        """A listed file's path as listed, from the repo root: a link is not followed, so it is
+        the name its module comes from (the eighth review of 066a8c2, F6)."""
+        return (Path(self._rel(self._path)) / path.relative_to(self._path)).as_posix()
+
     def _file(self, path: Path, parse: bool) -> SourceFile:
         relative = path.relative_to(self._path).with_suffix("")
         parts = relative.parts[:-1] if relative.name == "__init__" else relative.parts
+        shown = self._shown(path)
         try:
             data = path.read_bytes()
         except OSError as exc:
             # A broken link, a folder named `*.py`, a file plumb may not read: a refusal, as in
-            # the walk's own reads. The path is shown as listed: a link's target may not exist.
-            shown = (Path(self._rel(self._path)) / path.relative_to(self._path)).as_posix()
+            # the walk's own reads. A link's target may not exist.
             raise PlumbError(f"{shown}: can't read it: {exc.strerror}") from None
+        if not _in_repo(path, self._root.resolve()):
+            raise PlumbError(
+                f"{shown}: links outside the repository, and plumb reads only the repository "
+                "tree: make it a real file"
+            )
         if not parse:
-            return SourceFile(self._rel(path), ".".join(parts), None)
+            return SourceFile(shown, ".".join(parts), None)
         try:
             tree = ast.parse(data, filename=str(path))
         except SyntaxError as exc:
@@ -101,13 +111,13 @@ class SourceAccess:
             # file valid on a newer Python fails here, though grimp's own parser reads it.
             python = f"{sys.version_info.major}.{sys.version_info.minor}"
             raise PlumbError(
-                f"{self._rel(path)}: can't parse it with Python {python}, the Python plumb runs "
+                f"{shown}: can't parse it with Python {python}, the Python plumb runs "
                 f"on: {exc}. If the file is valid on the target's Python, that Python is newer: "
                 "run plumb on it (`uvx --python <version> --from <plumb> plumb ...`)"
             ) from exc
         except ValueError as exc:
-            raise PlumbError(f"{self._rel(path)}: can't parse it: {exc}") from exc
-        return SourceFile(self._rel(path), ".".join(parts), tree)
+            raise PlumbError(f"{shown}: can't parse it: {exc}") from exc
+        return SourceFile(shown, ".".join(parts), tree)
 
     def _graph(self, root_package: str) -> frozenset[str]:
         sys.path.insert(0, str(self._path))
@@ -124,10 +134,10 @@ class SourceAccess:
         return frozenset(graph.modules)
 
     def _rel(self, path: Path) -> str:
-        try:
-            return path.resolve().relative_to(self._root.resolve()).as_posix()
-        except ValueError:
-            raise PlumbError(f"{path} resolves outside the repo root {self._root}") from None
+        root = self._root.resolve()
+        if not _in_repo(path, root):
+            raise PlumbError(f"{path} resolves outside the repo root {self._root}")
+        return path.resolve().relative_to(root).as_posix()
 
 
 def _resolve(base: Path, name: str, root: Path) -> tuple[Path, Path | None] | None:
@@ -168,11 +178,16 @@ def _entry(path: Path, entries: frozenset[str], root: Path, kind) -> bool:
     if path.name not in entries:
         return False
     try:
-        if not path.resolve().is_relative_to(root):
+        if not _in_repo(path, root):
             return False
     except RuntimeError:  # a link loop: Python can't load it either
         return False
     return _is(path, kind)
+
+
+def _in_repo(path: Path, root: Path) -> bool:
+    """The one test that a path, links followed, is in the repository; `root` is resolved."""
+    return path.resolve().is_relative_to(root)
 
 
 def _listed(package_dir: Path) -> list[Path]:
