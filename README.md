@@ -98,8 +98,11 @@ is the service layout's `root_package`, in the `python-path` folder.
 
 - **Unread file** (a refusal): a `.py` file under the target's package that is not a module in
   the import graph, for example in a folder with no `__init__.py`. `plumb check` and
-  `plumb conformance` both refuse it (exit 2). Put an `__init__.py` in every folder under the
-  root package.
+  `plumb conformance` both refuse it (exit 2). When every segment of its path below the package
+  folder (each folder, and the file name less `.py`) is a Python identifier, put an
+  `__init__.py` in every folder under the root package. Otherwise no import can name it: the
+  message names the first segment that is not an identifier and says to rename it or move it
+  out of the root package.
 - **Unplaced module** (a refusal): a module, a package or a plain `.py` file, directly under a
   layer or grouping package that the service layout places as no service, exemption or grouping
   package. `plumb check` and `plumb conformance` both refuse it (exit 2); both call one function,

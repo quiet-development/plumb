@@ -679,3 +679,52 @@ def test_a_manager_loading_an_engine_by_path_fails_composition_rules(make_target
     code, out = _composition(root, capsys)
     assert code == FINDING, out
     assert "dynamic import (importlib.machinery.SourceFileLoader)" in out, out
+
+
+# The eighth review of 066a8c2, F1 (T2-D55): an unread file whose path below the package folder
+# has a segment no import can name is told to rename it, not to add an __init__.py.
+
+ENGINES = "src/sandbox/engines"
+NOT_IDENTIFIER = {
+    f"{ENGINES}/.ipynb_checkpoints/pricing-checkpoint.py": ".ipynb_checkpoints",
+    f"{ENGINES}/.hidden/__init__.py": ".hidden",
+    f"{ENGINES}/.hidden/mod.py": ".hidden",
+    f"{ENGINES}/pricing/.scratch.py": ".scratch",
+    f"{ENGINES}/v1.2/m.py": "v1.2",
+    f"{ENGINES}/pricing/some.module.py": "some.module",
+}
+NO_INIT = f"{ENGINES}/pricing/helpers/util.py"
+
+
+def test_an_unread_file_names_a_segment_no_import_can_name(make_target, capsys) -> None:
+    from plumb.inputs.contracts import refusals
+    from plumb.inputs.service_layout_access import ServiceLayoutAccess
+    from plumb.inputs.source_access import SourceAccess
+
+    root = make_target()
+    _apply(root, {path: "X = 1\n" for path in [*NOT_IDENTIFIER, NO_INIT]})
+    layout = ServiceLayoutAccess(root).read()
+    read = SourceAccess(root, "src", remedy="").read("sandbox", parse=False)
+    lines = refusals(layout, read).lines()
+    for path, segment in NOT_IDENTIFIER.items():
+        said = [line for line in lines if line.startswith(f"unread file {path}: ")]
+        assert said == [
+            f"unread file {path}: not a module in the import graph, so no rule reads it. "
+            + f'"{segment}" is not a Python identifier, so no import can name it: rename it, or '
+            + "move it out of the root package"
+        ], (path, lines)
+    said = [line for line in lines if line.startswith(f"unread file {NO_INIT}: ")]
+    assert said == [
+        f"unread file {NO_INIT}: not a module in the import graph, so no rule reads it. "
+        + "Put an __init__.py in every folder under the root package"
+    ], lines
+    code, out = _composition(root, capsys)
+    assert code == REFUSAL, out
+
+
+def test_a_hyphen_in_a_file_name_in_a_package_is_not_refused(make_target, capsys) -> None:
+    """The verdict is unchanged: grimp reads `price-rules.py`, so it is no unread file."""
+    root = make_target()
+    _apply(root, {f"{ENGINES}/pricing/price-rules.py": "X = 1\n"})
+    code, out = _composition(root, capsys)
+    assert code == 0, out

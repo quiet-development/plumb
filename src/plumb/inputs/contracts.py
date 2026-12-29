@@ -181,10 +181,18 @@ class NamedFile:
 
 
 @dataclass(frozen=True, slots=True)
+class UnreadFile:
+    path: str  # from the target repo root
+    # The first path segment below the package folder (a folder, or the file name less `.py`)
+    # that is not a Python identifier, so no import can name it; "" if every one is.
+    not_identifier: str
+
+
+@dataclass(frozen=True, slots=True)
 class Refusals:
     """What makes a tree one no rule can evaluate (T2-D36, T2-D39): a refusal, exit 2."""
 
-    unread_files: tuple[str, ...]  # a `.py` file under the package that is not in the graph
+    unread_files: tuple[UnreadFile, ...]  # a `.py` file under the package not in the graph
     unplaced_modules: tuple[str, ...]  # `place_packages`' fourth group
     unlisted_modules: tuple[str, ...]  # a graph module plumb's listing has no file for
 
@@ -194,9 +202,14 @@ class Refusals:
     def lines(self) -> list[str]:
         return (
             [
-                f"unread file {path}: not a module in the import graph, so no rule reads it. "
-                "Put an __init__.py in every folder under the root package"
-                for path in self.unread_files
+                f"unread file {f.path}: not a module in the import graph, so no rule reads it. "
+                + (
+                    f'"{f.not_identifier}" is not a Python identifier, so no import can name it: '
+                    "rename it, or move it out of the root package"
+                    if f.not_identifier
+                    else "Put an __init__.py in every folder under the root package"
+                )
+                for f in self.unread_files
             ]
             + [
                 f"unplaced module {module}: {LAYOUT_FILE} places it as no service, exemption "
@@ -217,10 +230,23 @@ class Refusals:
 def refusals(layout: ServiceLayout, source: Source) -> Refusals:
     """The one rule for a tree the checks can't evaluate; both checks call it. The file list
     and the graph are compared both ways, so plumb's rules read what lint-imports reads
-    (T2-D36, T2-D51): grimp gives no file per module, so the list can't be built from it."""
+    (T2-D36, T2-D51): grimp gives no file per module, so the list can't be built from it.
+    An unread file's path, not its module, gives the segment no import can name: for
+    `some.module.py` it is `some.module` (the eighth review of 066a8c2, F1)."""
     listed = {f.module for f in source.files}
     return Refusals(
-        unread_files=tuple(f.path for f in source.files if f.module not in source.graph_modules),
+        unread_files=tuple(
+            UnreadFile(f.path, _not_identifier(f.path, source.package_dir))
+            for f in source.files
+            if f.module not in source.graph_modules
+        ),
         unplaced_modules=place_packages(layout, source.graph_modules).unplaced,
         unlisted_modules=tuple(sorted(source.graph_modules - listed)),
     )
+
+
+def _not_identifier(path: str, package_dir: str) -> str:
+    """The first segment of `path` below `package_dir` that is not a Python identifier: a folder
+    name, or the file name less its final `.py`. "" if every one is."""
+    *folders, name = path.removeprefix(f"{package_dir}/").split("/")
+    return next((s for s in (*folders, name.removesuffix(".py")) if not s.isidentifier()), "")
