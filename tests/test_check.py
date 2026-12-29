@@ -679,3 +679,45 @@ def test_the_docs_say_edge_rules_also_refuses(capsys) -> None:
     readme = (root / "README.md").read_text(encoding="utf-8")
     row = next(line for line in readme.splitlines() if line.startswith("| `plumb check edge"))
     assert "(exit 2)" in row, row
+
+
+# The eighth review of 066a8c2, F3 (T2-D55): the config copy lint-imports reads is TOML.
+
+EVERY_HARD = "".join(chr(c) for c in [*range(0x20), 0x7F]) + '"\\é😀\n\t end'
+
+
+def test_the_copy_lint_imports_reads_round_trips() -> None:
+    """json.dumps wrote `\\ud83d\\ude00` for an astral char, which TOML refuses."""
+    import tomllib
+
+    from plumb.imports.lint_access import _toml
+
+    config = {
+        "tool": {
+            "importlinter": {
+                "root_package": EVERY_HARD,
+                "include_external_packages": False,
+                "contracts": [
+                    {
+                        "id": EVERY_HARD,
+                        "name": "😀 " + EVERY_HARD,
+                        "type": "protected",
+                        "protected_modules": [EVERY_HARD, "é", ""],
+                        "allowed_importers": [],
+                        "as_packages": True,
+                    }
+                ],
+            }
+        }
+    }
+    assert tomllib.loads(_toml(config)) == config
+
+
+def test_an_astral_char_in_a_contract_name_passes_edge_rules(make_target, capsys) -> None:
+    """It was exit 1: "Escaped character is not a Unicode scalar value"."""
+    root = make_target()
+    edges = root / EDGES
+    text = edges.read_text(encoding="utf-8")
+    edges.write_text(text.replace('name = "', 'name = "😀 ', 1), encoding="utf-8")
+    code, out = _check(root, "edge-rules", capsys)
+    assert code == 0, out

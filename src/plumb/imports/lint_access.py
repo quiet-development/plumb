@@ -2,7 +2,6 @@
 temporary file; the target's config is never changed.
 """
 
-import json
 import os
 import shutil
 import subprocess
@@ -66,7 +65,7 @@ def _lint_imports() -> str:
 
 def _toml(config: dict) -> str:
     """The tables import-linter reads: `[tool.importlinter]` and its contracts. Values are
-    strings, booleans and lists of strings; a JSON string is a TOML basic string."""
+    strings, booleans and lists of strings."""
     settings = config["tool"]["importlinter"]
     lines = ["[tool.importlinter]"]
     lines += [f"{k} = {_value(v)}" for k, v in settings.items() if k != "contracts"]
@@ -80,7 +79,29 @@ def _value(value: object) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, str):
-        return json.dumps(value)
+        return _string(value)
     if isinstance(value, list) and all(isinstance(v, str) for v in value):
-        return "[" + ", ".join(json.dumps(v) for v in value) + "]"
+        return "[" + ", ".join(_string(v) for v in value) + "]"
     raise PlumbError(f"import-linter config: plumb can't copy the value {value!r}")
+
+
+_ESCAPES = {
+    '"': '\\"',
+    "\\": "\\\\",
+    "\b": "\\b",
+    "\t": "\\t",
+    "\n": "\\n",
+    "\f": "\\f",
+    "\r": "\\r",
+}
+
+
+def _string(value: str) -> str:
+    """A TOML basic string. Not json.dumps: it writes an astral char as a surrogate pair, which
+    TOML refuses. Each char is written as it is except `"`, `\\` and a control char (U+0000 to
+    U+001F and DEL), which TOML allows only escaped (the eighth review of 066a8c2, F3)."""
+    return '"' + "".join(_ESCAPES.get(c) or _control(c) or c for c in value) + '"'
+
+
+def _control(c: str) -> str | None:
+    return f"\\u{ord(c):04X}" if ord(c) < 0x20 or ord(c) == 0x7F else None
