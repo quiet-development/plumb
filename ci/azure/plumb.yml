@@ -2,15 +2,19 @@
 # Use it inline (copy the script) or as a template from a repository resource pinned to a tag
 # (`resources.repositories` with `ref: refs/tags/vX.Y.Z`; this needs a GitHub service
 # connection). Gate PRs with a build-validation branch policy.
+#
+# Pin `version` to plumb's full commit SHA, with its tag as a comment beside it (T2-D46):
+#   version: 0123456789abcdef0123456789abcdef01234567 # v0.5.0
+# A tag can be moved; a SHA can't. The tag in the comment must be the one that names that SHA.
 parameters:
-  - name: version   # a plumb tag, e.g. v0.4.0
+  - name: version   # a full plumb commit SHA, with its tag as a comment (see above)
     type: string
   - name: check     # config | composition-rules | edge-rules
     type: string
   - name: root
     type: string
     default: "."
-  - name: pythonPath
+  - name: pythonPath  # the one folder that holds the root package, relative to root
     type: string
     default: src
 
@@ -21,11 +25,12 @@ steps:
       export PATH="$HOME/.local/bin:$PATH"
       PLUMB="git+https://github.com/quiet-development/plumb@${{ parameters.version }}"
       cd "${{ parameters.root }}"
-      export PYTHONPATH="${{ parameters.pythonPath }}" COLUMNS=200
+      PYTHON_PATH="${{ parameters.pythonPath }}"  # not PYTHONPATH: plumb's own modules first
+      export COLUMNS=200
       case "${{ parameters.check }}" in
-        config)            uvx --from "$PLUMB" plumb config --check ;;
-        composition-rules) uvx --from "$PLUMB" lint-imports --config importlinter.composition.toml --no-cache ;;
-        edge-rules)        uvx --from "$PLUMB" lint-imports --config importlinter.edges.toml --no-cache ;;
+        config) uvx --from "$PLUMB" plumb config --check ;;
+        composition-rules|edge-rules)
+          uvx --from "$PLUMB" plumb check "${{ parameters.check }}" --python-path "$PYTHON_PATH" ;;
         *) echo "unknown check '${{ parameters.check }}'"; exit 2 ;;
       esac
     displayName: plumb ${{ parameters.check }}

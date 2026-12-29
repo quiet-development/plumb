@@ -23,6 +23,34 @@ jobs:
         run: uv run lint-imports --no-cache
       - run: uv run pytest -q
 
+  # T2-D38 (d): install plumb from this ref the way a target does (the Action's
+  # `uvx --from <plumb checkout>`), and check that every dependency that can change a verdict
+  # is pinned with `==` and installed at uv.lock's version.
+  pins:
+    name: pins
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: installed versions match uv.lock
+        run: |
+          uvx --no-cache --from . python -I - <<'EOF'
+          import importlib.metadata as md, re, sys, tomllib
+          VERDICT = {"import-linter", "grimp", "griffelib"}
+          deps = tomllib.load(open("pyproject.toml", "rb"))["project"]["dependencies"]
+          lock = {p["name"]: p["version"] for p in tomllib.load(open("uv.lock", "rb"))["package"]}
+          exact = [re.fullmatch(r"([A-Za-z0-9_.-]+)==([^,;\s]+)", d) for d in deps]
+          pins = dict(m.groups() for m in exact if m)
+          bad = [f"{d} is not pinned with ==" for d, m in zip(deps, exact) if not m]
+          bad += [f"{n} is not a dependency" for n in sorted(VERDICT - pins.keys())]
+          bad += [
+              f"{n}: pin {v}, uv.lock {lock.get(n)}, installed {md.version(n)}"
+              for n, v in sorted(pins.items()) if not v == lock.get(n) == md.version(n)
+          ]
+          print("\n".join(bad) or f"pins match uv.lock: {pins}")
+          sys.exit(1 if bad else 0)
+          EOF
+
   # The composite Action, run from this checkout against the test target.
   action:
     name: action (${{ matrix.check }})
