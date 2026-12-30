@@ -809,3 +809,46 @@ def test_exit_0_with_no_summary_is_a_refusal(make_target, monkeypatch) -> None:
         "lint-imports gave no contracts summary, so no verdict. Its last line: something else\n"
         + SHADOWED
     )
+
+
+# Review 1 of plumb #8, P2 (T2-D57): the summary's broken count is the verdict; an exit code
+# that disagrees with it is a refusal.
+
+
+def _mocked_run(make_target, monkeypatch, code: int, stdout: str):
+    from plumb.imports import lint_access
+
+    root = make_target()
+    access = lint_access.LintAccess(root, "src")
+    config = access.read(COMPOSITION)
+    done = subprocess.CompletedProcess([], code, stdout=stdout, stderr="")
+    monkeypatch.setattr(lint_access.subprocess, "run", lambda *a, **k: done)
+    return access.run(config)
+
+
+@pytest.mark.parametrize(
+    ("code", "summary"),
+    [(1, "Contracts: 6 kept, 0 broken."), (0, "Contracts: 5 kept, 1 broken.")],
+)
+def test_an_exit_code_that_disagrees_with_the_summary_is_a_refusal(
+    make_target, monkeypatch, code: int, summary: str
+) -> None:
+    from plumb.inputs.contracts import PlumbError
+
+    with pytest.raises(PlumbError) as raised:
+        _mocked_run(make_target, monkeypatch, code, f"x\n{summary}\n\nlast words\n")
+    assert str(raised.value) == (
+        f"lint-imports' exit code ({code}) and its summary disagree, so no verdict. "
+        f"Its summary: {summary} Its last line: last words"
+    )
+
+
+@pytest.mark.parametrize(
+    ("code", "summary", "verdict"),
+    [(1, "Contracts: 5 kept, 1 broken.", 1), (0, "Contracts: 6 kept, 0 broken.", 0)],
+)
+def test_the_verdict_is_the_summary_s_broken_count(
+    make_target, monkeypatch, code: int, summary: str, verdict: int
+) -> None:
+    run = _mocked_run(make_target, monkeypatch, code, f"x\n{summary}\n")
+    assert run.code == verdict

@@ -55,34 +55,47 @@ class LintAccess:
                 check=False,
             )
         output = result.stdout + result.stderr
-        if not _summarised(output):
-            raise PlumbError(_no_verdict(output))
-        return LintRun(result.returncode, output)
+        return LintRun(_verdict(result.returncode, output), output)
 
 
 # The summary the pinned lint-imports prints after the contracts (T2-D38 (d)).
-_SUMMARY = re.compile(r"^Contracts: \d+ kept, \d+ broken\.$", re.MULTILINE)
+_SUMMARY = re.compile(r"^Contracts: \d+ kept, (\d+) broken\.$", re.MULTILINE)
 _SHADOWED = (
     "If the python-path folder holds a module named like a standard-library module or a "
     "lint-imports dependency, lint-imports loaded it in place of its own: rename it."
 )
 
 
-def _summarised(output: str) -> bool:
-    """No summary, no verdict (T2-D56, C1): lint-imports' exit code is a verdict only when its
-    output holds the contracts summary. A crash exits 1 with a traceback, which is no broken
-    contract; exit 0 with no summary is no pass."""
-    return _SUMMARY.search(output) is not None
+def _verdict(code: int, output: str) -> int:
+    """1 if a contract is broken, else 0, from the summary's broken count. No summary, no verdict
+    (T2-D56, C1): a crash exits 1 with a traceback, which is no broken contract; exit 0 with no
+    summary is no pass. An exit code that disagrees with the summary is no verdict either
+    (T2-D57, P2): exit 1 with "0 broken", or exit 0 with a broken contract."""
+    summary = _summarised(output)
+    if summary is None:
+        raise PlumbError(
+            "lint-imports gave no contracts summary, so no verdict. "
+            f"Its last line: {_last(output)}\n{_SHADOWED}"
+        )
+    broken = int(summary.group(1)) > 0
+    if broken != (code != 0):
+        raise PlumbError(
+            f"lint-imports' exit code ({code}) and its summary disagree, so no verdict. "
+            f"Its summary: {summary.group(0)} Its last line: {_last(output)}"
+        )
+    return 1 if broken else 0
 
 
-def _no_verdict(output: str) -> str:
-    """The refusal: lint-imports' last line, then a fixed hint. Nothing computes the hint; the
-    refusal comes from the missing summary, so plumb keeps no list of shadowed names."""
+def _summarised(output: str) -> re.Match[str] | None:
+    """The contracts summary in lint-imports' output, if it printed one."""
+    return _SUMMARY.search(output)
+
+
+def _last(output: str) -> str:
+    """lint-imports' last non-empty line. The no-summary refusal adds a fixed hint after it;
+    nothing computes the hint, so plumb keeps no list of shadowed names."""
     lines = [line for line in output.splitlines() if line.strip()]
-    last = lines[-1].strip() if lines else "(no output)"
-    return (
-        f"lint-imports gave no contracts summary, so no verdict. Its last line: {last}\n{_SHADOWED}"
-    )
+    return lines[-1].strip() if lines else "(no output)"
 
 
 def _lint_imports() -> str:
