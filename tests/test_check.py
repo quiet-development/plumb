@@ -721,3 +721,75 @@ def test_an_astral_char_in_a_contract_name_passes_edge_rules(make_target, capsys
     edges.write_text(text.replace('name = "', 'name = "😀 ', 1), encoding="utf-8")
     code, out = _check(root, "edge-rules", capsys)
     assert code == 0, out
+
+
+# The combined review of v0.4.0..90b9687, C1 = C2 reopened (T2-D56): no summary, no verdict.
+
+SHADOWED = (
+    "If the python-path folder holds a module named like a standard-library module or a "
+    "lint-imports dependency, lint-imports loaded it in place of its own: rename it."
+)
+
+
+def test_a_lint_imports_crash_is_a_refusal_not_a_broken_contract(make_target, capsys) -> None:
+    """`src/typing_extensions.py` shadows lint-imports' own dependency: it crashed with exit 1
+    and a traceback, which plumb reported as a broken contract (exit 1)."""
+    root = make_target()
+    (root / "src/typing_extensions.py").write_text("x = 1\n")
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 2, out
+    # lint-imports' last line; it may wrap the long path onto a line of its own.
+    assert re.search(r"Its last line: .*typing_extensions", out), out
+    assert SHADOWED in out, out
+
+
+def test_a_stdlib_named_module_beside_the_package_is_checked(make_target, capsys) -> None:
+    """`src/enum.py`: PYTHONPATH="." put it before the stdlib (exit 1); cwd alone does not."""
+    root = make_target()
+    (root / "src/enum.py").write_text("x = 1\n")
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 0, out
+    assert "Contracts: 6 kept, 0 broken." in out, out
+
+
+def test_a_broken_contract_is_still_a_finding(make_target, capsys) -> None:
+    root = make_target()
+    engine = root / "src/sandbox/engines/pricing/engine.py"
+    engine.write_text(engine.read_text() + "import sandbox.access.orders.contract\n")
+    code, out = _check(root, "edge-rules", capsys)
+    assert code == 1, out
+    assert "Contracts: 8 kept, 1 broken." in out, out
+
+
+def test_the_summary_check_reads_the_pinned_lint_imports_output(make_target, lint: Lint) -> None:
+    """Real output of the pinned lint-imports, kept and broken: a format change in a future pin
+    turns this red."""
+    from plumb.imports import lint_access
+
+    root = make_target()
+    kept = lint(root, COMPOSITION)
+    assert kept.returncode == 0, kept.stdout + kept.stderr
+    assert lint_access._summarised(kept.stdout + kept.stderr)
+    engine = root / "src/sandbox/engines/pricing/engine.py"
+    engine.write_text(engine.read_text() + "import sandbox.access.orders.contract\n")
+    broken = lint(root, EDGES)
+    assert broken.returncode == 1, broken.stdout + broken.stderr
+    assert lint_access._summarised(broken.stdout + broken.stderr)
+    assert not lint_access._summarised("Traceback (most recent call last):\nImportError: x\n")
+
+
+def test_exit_0_with_no_summary_is_a_refusal(make_target, monkeypatch) -> None:
+    from plumb.imports import lint_access
+    from plumb.inputs.contracts import PlumbError
+
+    root = make_target()
+    access = lint_access.LintAccess(root, "src")
+    config = access.read(COMPOSITION)
+    done = subprocess.CompletedProcess([], 0, stdout="\nsomething else\n\n", stderr="")
+    monkeypatch.setattr(lint_access.subprocess, "run", lambda *a, **k: done)
+    with pytest.raises(PlumbError) as raised:
+        access.run(config)
+    assert str(raised.value) == (
+        "lint-imports gave no contracts summary, so no verdict. Its last line: something else\n"
+        + SHADOWED
+    )

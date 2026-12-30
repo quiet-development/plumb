@@ -15,7 +15,7 @@ inputs:
   python-path:
     description: >-
       The one folder that holds the target's root package, relative to root (`.` for root
-      itself). plumb sets lint-imports' PYTHONPATH from it.
+      itself). plumb runs lint-imports in it.
     default: src
 runs:
   using: composite

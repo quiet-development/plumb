@@ -3,6 +3,7 @@ temporary file; the target's config is never changed.
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,12 +38,12 @@ class LintAccess:
         with tempfile.TemporaryDirectory(prefix="plumb-check-") as folder:
             path = Path(folder) / "importlinter.toml"
             path.write_text(_toml(config), encoding="utf-8")
-            # lint-imports puts its working directory first on sys.path, so it runs in the
-            # python-path folder: the package it reads is the one plumb's refusals and skips
-            # read, not a same-named one at the repo root. PYTHONPATH is that folder as ".", so
-            # no absolute path, which may hold `:`, is split (the fifth review of plumb #7).
-            # COLUMNS stops the report wrapping long names.
-            env = {**os.environ, "PYTHONPATH": ".", "COLUMNS": "200"}
+            # lint-imports puts its working directory first on sys.path itself, so it runs in
+            # the python-path folder: the package it reads is the one plumb's refusals and skips
+            # read, not a same-named one at the repo root. No PYTHONPATH: it added nothing, put
+            # a stdlib-named module there before the stdlib, and no path is split any more
+            # (T2-D56, C1). COLUMNS stops the report wrapping long names.
+            env = {**os.environ, "COLUMNS": "200"}
             result = subprocess.run(
                 [lint_imports, "--config", str(path), "--no-cache"],
                 cwd=self._path,
@@ -51,7 +52,35 @@ class LintAccess:
                 text=True,
                 check=False,
             )
-        return LintRun(result.returncode, result.stdout + result.stderr)
+        output = result.stdout + result.stderr
+        if not _summarised(output):
+            raise PlumbError(_no_verdict(output))
+        return LintRun(result.returncode, output)
+
+
+# The summary the pinned lint-imports prints after the contracts (T2-D38 (d)).
+_SUMMARY = re.compile(r"^Contracts: \d+ kept, \d+ broken\.$", re.MULTILINE)
+_SHADOWED = (
+    "If the python-path folder holds a module named like a standard-library module or a "
+    "lint-imports dependency, lint-imports loaded it in place of its own: rename it."
+)
+
+
+def _summarised(output: str) -> bool:
+    """No summary, no verdict (T2-D56, C1): lint-imports' exit code is a verdict only when its
+    output holds the contracts summary. A crash exits 1 with a traceback, which is no broken
+    contract; exit 0 with no summary is no pass."""
+    return _SUMMARY.search(output) is not None
+
+
+def _no_verdict(output: str) -> str:
+    """The refusal: lint-imports' last line, then a fixed hint. Nothing computes the hint; the
+    refusal comes from the missing summary, so plumb keeps no list of shadowed names."""
+    lines = [line for line in output.splitlines() if line.strip()]
+    last = lines[-1].strip() if lines else "(no output)"
+    return (
+        f"lint-imports gave no contracts summary, so no verdict. Its last line: {last}\n{_SHADOWED}"
+    )
 
 
 def _lint_imports() -> str:

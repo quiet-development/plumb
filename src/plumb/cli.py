@@ -60,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
         # input is checked: a folder plumb finds itself (conformance) may hold `:` in its path.
         print(
             f"plumb: python-path {args.python_path!r}: one folder, the one that holds the root "
-            "package; plumb sets lint-imports' PYTHONPATH from it",
+            "package; plumb runs lint-imports in it",
             file=sys.stderr,
         )
         return 2

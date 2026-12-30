@@ -52,8 +52,8 @@ jobs:
 ```
 
 Inputs: `check` (required), `root` (default `.`), `python-path` (default `src`, the one
-folder that holds the root package, relative to `root`; plumb sets lint-imports' PYTHONPATH
-from it). Run each check as its own job, so each is its own status check.
+folder that holds the root package, relative to `root`; plumb runs lint-imports in it). Run
+each check as its own job, so each is its own status check.
 From `v0.3.0`, `composition-rules` replaces `check: import-direction` and `edge-rules` replaces
 `check: import-edges`; the old names fail (exit 2). The check is the import-direction check, and
 the input names its rules (T2-D19). `v0.3.0` also changes the generated text (a rule's id and
@@ -72,7 +72,10 @@ same function, by `plumb conformance`, whose modules surface no longer reports a
 module as a surplus. A plain module directly under a layer package that the layout does not
 place is an unplaced module and is refused; at `v0.4.0` it was silent when nothing imported
 it. A deliberately shared module takes an `[exemptions]` entry with its reason. An escaping or dynamic import
-fails the check (exit 1). `plumb imports` reads the root package only in the `python-path`
+fails the check (exit 1). lint-imports' exit code is a verdict only when its output holds
+the contracts summary (`Contracts: N kept, M broken.`); without one (a crash, such as a module
+in the `python-path` folder named like a standard-library module or a lint-imports dependency)
+`plumb check` refuses (exit 2) and quotes lint-imports' last line. `plumb imports` reads the root package only in the `python-path`
 folder: a target with its root package at the repo root sets `python-path: "."`, or the step
 refuses. `python-path` is now one folder, not a PYTHONPATH list: a value that names more than
 one (`src:gen`) is refused (exit 2). The dependencies are pinned exactly; Python's own version
