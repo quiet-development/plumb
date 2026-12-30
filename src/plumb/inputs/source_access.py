@@ -148,8 +148,11 @@ def _resolve(base: Path, name: str, root: Path) -> tuple[Path, Path | None] | No
     one it names. A folder is walked before a `name.py` beside it. A name that ends at a folder
     with no `__init__.py`, with no file reached on the way, names no file (T2-D43). Each segment
     must match a folder entry in its own case, as Python's importer requires. An entry that a
-    link leads out of the repository is not in it, so the walk stops there.
+    link leads out of the repository is not in it, so the walk stops there. `base` itself (the
+    python-path folder or the repo root) must be readable, or it is a refusal; below it, an
+    entry plumb can't read names no file (`_entry`).
     """
+    _entries(base)
     return _walk(base, name.split("."), None, root)
 
 
@@ -157,12 +160,12 @@ def _walk(
     folder: Path, segments: list[str], bare: Path | None, root: Path
 ) -> tuple[Path, Path | None] | None:
     segment, rest = segments[0], segments[1:]
-    entries = _entries(folder)
+    entries = _listing(folder)
     found = None
     sub = folder / segment
     if _entry(sub, entries, root, Path.is_dir):
         init = sub / "__init__.py"
-        has_init = _entry(init, _entries(sub), root, Path.is_file)
+        has_init = _entry(init, _listing(sub), root, Path.is_file)
         found = _walk(sub, rest, bare or (None if has_init else sub), root) if rest else None
         if found is None and has_init:
             found = init, bare
@@ -174,7 +177,16 @@ def _walk(
 
 def _entry(path: Path, entries: frozenset[str], root: Path, kind) -> bool:
     """The one test for each step of the walk: the name is a folder entry in its own case, it
-    doesn't lead out of the repository or into a link loop, and it is of the kind wanted."""
+    doesn't lead out of the repository or into a link loop, and it is of the kind wanted.
+
+    An entry plumb can't read names no file (T2-D56, C4): a folder `_listing` can't list (it
+    has no entries), a path `_is` can't test (a folder that can be listed but not searched),
+    and a link loop. The common source is an untracked folder, such as a root-owned docker
+    volume or a cache, which CI doesn't have, so CI finds no file either; a refusal made local
+    and CI disagree on every run, with no remedy the user could carry out. The trade-off: a
+    tracked folder made unreadable locally reads as empty locally, while CI reads it and is
+    stricter. CI is the required check, so the gate's verdict is unchanged. The base folder
+    (`_resolve`) and the package's own listing (`_listed`) still refuse."""
     if path.name not in entries:
         return False
     try:
@@ -207,14 +219,24 @@ def _listed(package_dir: Path) -> list[Path]:
 
 
 def _entries(folder: Path) -> frozenset[str]:
+    """The base folder's entries; one plumb can't list is a refusal."""
     try:
         return frozenset(os.listdir(folder))
     except OSError as exc:
         raise PlumbError(f"{folder}: can't read it: {exc.strerror}") from None
 
 
+def _listing(folder: Path) -> frozenset[str]:
+    """A folder's entries in the walk; one plumb can't list has none (`_entry`)."""
+    try:
+        return frozenset(os.listdir(folder))
+    except OSError:
+        return frozenset()
+
+
 def _is(path: Path, test) -> bool:
+    """Whether the path is of the kind wanted; one plumb can't test is not (`_entry`)."""
     try:
         return test(path)
-    except OSError as exc:
-        raise PlumbError(f"{path}: can't read it: {exc.strerror}") from None
+    except OSError:
+        return False

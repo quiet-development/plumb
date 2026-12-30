@@ -484,7 +484,8 @@ def test_a_name_that_reaches_an_init_on_the_way_names_it(make_target, capsys) ->
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
-def test_a_folder_plumb_cannot_read_is_a_refusal(make_target, capsys) -> None:
+def test_a_folder_plumb_cannot_read_names_no_file(make_target, capsys) -> None:
+    """It was a refusal (exit 2); T2-D56, C4: an entry the walk can't read names no file."""
     root = make_target()
     _apply(root, {"data/loader.py": "X = 1\n", ENGINE: "from data import loader\n"})
     (root / "data").chmod(0)
@@ -492,8 +493,7 @@ def test_a_folder_plumb_cannot_read_is_a_refusal(make_target, capsys) -> None:
         code, out = _step(root, capsys)
     finally:
         (root / "data").chmod(0o755)
-    assert code == REFUSAL, out
-    assert "data" in out and "can't read" in out, out
+    assert code == 0, out
 
 
 # The review of 4416ba6.
@@ -776,3 +776,64 @@ def test_an_escaping_import_is_labelled_by_the_name_that_names_the_file(
     code, out = _step(root, capsys)
     assert code == FINDING, out
     assert "`tools.helper` names `tools/helper.py`" in out, out
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_repo_folder_plumb_cannot_list_names_no_file(make_target, capsys) -> None:
+    """C4: a root-owned `json/` at the repo root (a docker volume, a cache) made `import json`
+    a refusal locally, though CI, which has no such folder, finds no file."""
+    root = make_target()
+    _apply(root, {"json/__init__.py": "", ENGINE: "import json\n"})
+    (root / "json").chmod(0)
+    try:
+        code, out = _composition(root, capsys)
+    finally:
+        (root / "json").chmod(0o755)
+    assert code == 0, out
+    assert "Contracts: 6 kept, 0 broken." in out, out
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_repo_folder_plumb_can_list_but_not_search_names_no_file(make_target, capsys) -> None:
+    """C4: `data/` lists `__init__.py`, but stat on it is refused."""
+    root = make_target()
+    _apply(root, {"data/__init__.py": "", "data/loader.py": "X = 1\n", ENGINE: "import data\n"})
+    (root / "data").chmod(0o444)
+    try:
+        code, out = _composition(root, capsys)
+    finally:
+        (root / "data").chmod(0o755)
+    assert code == 0, out
+    assert "Contracts: 6 kept, 0 broken." in out, out
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_package_folder_plumb_cannot_list_is_still_a_refusal(make_target, capsys) -> None:
+    """C4 leaves `_listed`'s refusal (fbb58ec): under the package, coverage is at stake."""
+    root = make_target()
+    _apply(root, {f"{IMPL}/__init__.py": "", f"{IMPL}/x.py": "X = 1\n"})
+    (root / IMPL).chmod(0)
+    try:
+        code, out = _composition(root, capsys)
+    finally:
+        (root / IMPL).chmod(0o755)
+    assert code == REFUSAL, out
+    assert "impl: can't read it" in out, out
+
+
+def test_the_walk_reads_an_entry_it_can_t_test_as_naming_no_file(make_target, monkeypatch) -> None:
+    """C4: `_is` getting an OSError means the entry names no file, as a link loop does."""
+    from plumb.inputs import source_access
+
+    root = make_target().resolve()
+    _apply(root, {"pkg/__init__.py": "", "pkg/mod.py": "X = 1\n"})
+    is_file = Path.is_file
+
+    def refused(path: Path) -> bool:
+        if path.name == "mod.py":
+            raise PermissionError(13, "Permission denied", str(path))
+        return is_file(path)
+
+    monkeypatch.setattr(Path, "is_file", refused)
+    found = source_access._walk(root, ["pkg", "mod"], None, root)
+    assert found == (root / "pkg" / "__init__.py", None), found
