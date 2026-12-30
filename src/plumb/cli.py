@@ -138,7 +138,12 @@ def _check_lines(report: RulesReport) -> list[str]:
 
 def _imports_lines(report: ImportsReport) -> list[str]:
     if report.ok:
-        return ["no unread file, unplaced or unlisted module, escaping import or dynamic import"]
+        return [
+            (
+                "no unread file, unplaced, unlisted or ambiguous module, escaping import or "
+                "dynamic import"
+            )
+        ]
     lines = []
     if report.refused:
         lines.append("refusal (exit 2): the import-direction check can't evaluate this tree")

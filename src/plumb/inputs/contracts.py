@@ -1,6 +1,7 @@
 """DTOs and errors for the inputs both subsystems read: the service layout and design documents."""
 
 import ast
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -189,15 +190,27 @@ class UnreadFile:
 
 
 @dataclass(frozen=True, slots=True)
+class AmbiguousModule:
+    module: str
+    paths: tuple[str, ...]  # every listed file that gives the name, sorted; two or more
+
+
+@dataclass(frozen=True, slots=True)
 class Refusals:
     """What makes a tree one no rule can evaluate (T2-D36, T2-D39): a refusal, exit 2."""
 
     unread_files: tuple[UnreadFile, ...]  # a `.py` file under the package not in the graph
     unplaced_modules: tuple[str, ...]  # `place_packages`' fourth group
     unlisted_modules: tuple[str, ...]  # a graph module plumb's listing has no file for
+    ambiguous_modules: tuple[AmbiguousModule, ...]  # a module name two or more listed files give
 
     def __bool__(self) -> bool:
-        return bool(self.unread_files or self.unplaced_modules or self.unlisted_modules)
+        return bool(
+            self.unread_files
+            or self.unplaced_modules
+            or self.unlisted_modules
+            or self.ambiguous_modules
+        )
 
     def lines(self) -> list[str]:
         return (
@@ -224,7 +237,17 @@ class Refusals:
                 "usual cause: make it a real folder"
                 for module in self.unlisted_modules
             ]
+            + [
+                f"ambiguous module {a.module}: {_joined(a.paths)} give this name, and a module "
+                "name names one file, so no rule reads the others' imports: rename all but one"
+                for a in self.ambiguous_modules
+            ]
         )
+
+
+def _joined(items: tuple[str, ...]) -> str:
+    """`a and b`, `a, b and c`."""
+    return f"{', '.join(items[:-1])} and {items[-1]}"
 
 
 def refusals(layout: ServiceLayout, source: Source) -> Refusals:
@@ -232,8 +255,13 @@ def refusals(layout: ServiceLayout, source: Source) -> Refusals:
     and the graph are compared both ways, so plumb's rules read what lint-imports reads
     (T2-D36, T2-D51): grimp gives no file per module, so the list can't be built from it.
     An unread file's path, not its module, gives the segment no import can name: for
-    `some.module.py` it is `some.module` (the eighth review of 066a8c2, F1)."""
-    listed = {f.module for f in source.files}
+    `some.module.py` it is `some.module` (the eighth review of 066a8c2, F1). The list must
+    give each module name to at most one file: the graph has one module per name, so of two
+    files that give one name lint-imports reads at most one (T2-D56)."""
+    by_module: dict[str, list[str]] = defaultdict(list)
+    for f in source.files:
+        by_module[f.module].append(f.path)
+    listed = set(by_module)
     return Refusals(
         unread_files=tuple(
             UnreadFile(f.path, _not_identifier(f.path, source.package_dir))
@@ -242,6 +270,11 @@ def refusals(layout: ServiceLayout, source: Source) -> Refusals:
         ),
         unplaced_modules=place_packages(layout, source.graph_modules).unplaced,
         unlisted_modules=tuple(sorted(source.graph_modules - listed)),
+        ambiguous_modules=tuple(
+            AmbiguousModule(module, tuple(sorted(paths)))
+            for module, paths in sorted(by_module.items())
+            if len(paths) > 1
+        ),
     )
 
 

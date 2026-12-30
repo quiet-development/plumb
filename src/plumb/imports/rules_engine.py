@@ -1,9 +1,9 @@
 """The import-direction step's own rules (T2-D36). The composition and edge rules are true only if
 what they assume holds; these rules check it, on the same graph lint-imports reads.
 
-An unread file, an unplaced module and an unlisted module are refusals: the rules can't evaluate
-the tree. An escaping import and a dynamic import are forbidden imports, which no exemption
-allows.
+An unread file, an unplaced module, an unlisted module and an ambiguous module are refusals: the
+rules can't evaluate the tree. An escaping import and a dynamic import are forbidden imports,
+which no exemption allows.
 """
 
 import ast

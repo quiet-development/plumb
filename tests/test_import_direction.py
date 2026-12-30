@@ -837,3 +837,131 @@ def test_the_walk_reads_an_entry_it_can_t_test_as_naming_no_file(make_target, mo
     monkeypatch.setattr(Path, "is_file", refused)
     found = source_access._walk(root, ["pkg", "mod"], None, root)
     assert found == (root / "pkg" / "__init__.py", None), found
+
+
+# The combined review of v0.4.0..90b9687, C3 (T2-D56, Juval; noun Eric): two listed files that
+# give one module name are an ambiguous module. The graph has one node for the name, so
+# lint-imports reads at most one of the files and the others' imports go unchecked.
+
+PRICING = f"{ENGINES}/pricing"
+UPWARD = "from sandbox.managers.ordering import manager\n"
+
+
+def _ambiguous(module: str, *paths: str) -> str:
+    named = ", ".join(paths[:-1]) + f" and {paths[-1]}"
+    return (
+        f"ambiguous module {module}: {named} give this name, and a module name names one file, "
+        "so no rule reads the others' imports: rename all but one"
+    )
+
+
+def _rules(rules: str, root: Path, capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
+    code = main(["check", rules, "--root", str(root), "--python-path", "src"])
+    out = capsys.readouterr()
+    return code, out.out + out.err
+
+
+@pytest.mark.parametrize("rules", ["composition-rules", "edge-rules"])
+def test_a_dotted_file_beside_its_package_path_is_an_ambiguous_module(
+    make_target, capsys, rules: str
+) -> None:
+    """Probe c3s: the upward import in `foo.bar.py` passed both checks (exit 0)."""
+    root = make_target()
+    _apply(
+        root,
+        {
+            f"{PRICING}/foo/__init__.py": "",
+            f"{PRICING}/foo/bar.py": "x = 1\n",
+            f"{PRICING}/foo.bar.py": UPWARD,
+        },
+    )
+    code, out = _rules(rules, root, capsys)
+    assert code == REFUSAL, out
+    line = _ambiguous(
+        "sandbox.engines.pricing.foo.bar", f"{PRICING}/foo.bar.py", f"{PRICING}/foo/bar.py"
+    )
+    assert line in out, out
+
+
+def test_a_dynamic_import_in_a_dotted_file_is_an_ambiguous_module(make_target, capsys) -> None:
+    """Probe c3: the dynamic import in `foo.bar.py`, beside `foo/bar.py`."""
+    root = make_target()
+    _apply(
+        root,
+        {
+            f"{PRICING}/foo/__init__.py": "",
+            f"{PRICING}/foo/bar.py": "x = 1\n",
+            f"{PRICING}/foo.bar.py": VENDORED,
+        },
+    )
+    code, out = _composition(root, capsys)
+    assert code == REFUSAL, out
+    line = _ambiguous(
+        "sandbox.engines.pricing.foo.bar", f"{PRICING}/foo.bar.py", f"{PRICING}/foo/bar.py"
+    )
+    assert line in out, out
+
+
+@pytest.mark.parametrize(
+    "edits",
+    [
+        # bq2: the upward import in `foo/__init__.py` passed both checks (exit 0).
+        {f"{PRICING}/foo/__init__.py": UPWARD, f"{PRICING}/foo.py": "x = 1\n"},
+        # bq1: the upward import in `foo.py` gave exit 1; the tree is refused all the same.
+        {f"{PRICING}/foo/__init__.py": "x = 1\n", f"{PRICING}/foo.py": UPWARD},
+    ],
+    ids=["bq2-import-in-init", "bq1-import-in-module"],
+)
+@pytest.mark.parametrize("rules", ["composition-rules", "edge-rules"])
+def test_a_module_beside_a_package_of_its_name_is_an_ambiguous_module(
+    make_target, capsys, rules: str, edits: dict[str, str]
+) -> None:
+    root = make_target()
+    _apply(root, edits)
+    code, out = _rules(rules, root, capsys)
+    assert code == REFUSAL, out
+    line = _ambiguous(
+        "sandbox.engines.pricing.foo", f"{PRICING}/foo.py", f"{PRICING}/foo/__init__.py"
+    )
+    assert line in out, out
+
+
+def test_a_dotted_file_alone_is_an_unread_file_not_an_ambiguous_module(make_target, capsys) -> None:
+    """Probe c3c: no `foo/bar.py`, so one file gives the name; the F1 wording stands."""
+    root = make_target()
+    _apply(root, {f"{PRICING}/foo.bar.py": UPWARD})
+    code, out = _composition(root, capsys)
+    assert code == REFUSAL, out
+    assert (
+        f"unread file {PRICING}/foo.bar.py: not a module in the import graph, so no rule reads "
+        'it. "foo.bar" is not a Python identifier, so no import can name it: rename it, or move '
+        "it out of the root package"
+    ) in out, out
+    assert "ambiguous module" not in out, out
+
+
+def test_refusals_name_every_file_of_an_ambiguous_module(make_target) -> None:
+    """Three files, one name: one refusal naming all three, sorted."""
+    from plumb.inputs.contracts import AmbiguousModule, Source, SourceFile, refusals
+    from plumb.inputs.service_layout_access import ServiceLayoutAccess
+    from plumb.inputs.source_access import SourceAccess
+
+    root = make_target()
+    layout = ServiceLayoutAccess(root).read()
+    read = SourceAccess(root, "src", remedy="").read("sandbox", parse=False)
+    module = "sandbox.engines.pricing.foo"
+    paths = (f"{PRICING}/foo/__init__.py", f"{PRICING}/foo.py", f"{PRICING}/Foo.py")
+    files = read.files + tuple(SourceFile(p, module, None) for p in reversed(paths))
+    refused = refusals(layout, Source(read.package_dir, files, read.graph_modules | {module}))
+    assert refused
+    ordered = tuple(sorted(paths))
+    assert refused.ambiguous_modules == (AmbiguousModule(module, ordered),)
+    said = [line for line in refused.lines() if line.startswith("ambiguous module ")]
+    assert said == [
+        (
+            f"ambiguous module {module}: {ordered[0]}, {ordered[1]} and {ordered[2]} give this "
+            "name, and a module name names one file, so no rule reads the others' imports: "
+            "rename all but one"
+        )
+    ], said
+    assert refused.unread_files == () and refused.unlisted_modules == ()

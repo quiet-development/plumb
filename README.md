@@ -8,7 +8,7 @@ layers (Client, Manager, Engine, ResourceAccess, Utility). Its design documents 
 |---|---|---|---|
 | `plumb config` | — | by hand, after a design document or the service layout changes | writes `importlinter.composition.toml` and `importlinter.edges.toml` |
 | `plumb config --check` | the config check | every PR | a stale config (exit 1, with a diff) |
-| `plumb imports` | the import-direction check: its own rules, before the composition rules | every PR | an escaping or dynamic import (exit 1); a refusal for an unread file, an unplaced module or an unlisted module (exit 2) |
+| `plumb imports` | the import-direction check: its own rules, before the composition rules | every PR | an escaping or dynamic import (exit 1); a refusal for an unread file, an unplaced module, an unlisted module or an ambiguous module (exit 2) |
 | `plumb check composition-rules` | the import-direction check: `plumb imports`, then lint-imports on the composition rules | every PR | what `plumb imports` reports, and imports the composition rules forbid (exit 1) |
 | `plumb check edge-rules` | the import-direction check: the refusals of `plumb imports`, then lint-imports on the edge rules | every PR (advisory until calibrated) | the refusals of `plumb imports` (exit 2), and imports the edge rules forbid (exit 1) |
 | `plumb conformance <document>` | the conformance check | once per delivered map | a match, surplus or shortfall per finding, on three surfaces (exit 1 if any finding is not a match); the same refusals as `plumb imports` (exit 2) |
@@ -69,7 +69,9 @@ contract whose protected package is not built yet is not checked (not a finding)
 reports such a service as a modules shortfall unless it is stranded, as at `v0.4.0`. A tree
 with an unread file, an unplaced module or an unlisted module is refused (exit 2) by `plumb check` and, from the
 same function, by `plumb conformance`, whose modules surface no longer reports an unplaced
-module as a surplus. A plain module directly under a layer package that the layout does not
+module as a surplus. So is an ambiguous module: a module name two or more files give, such as
+`foo.py` beside `foo/__init__.py`, or `foo.bar.py` beside `foo/bar.py`, since lint-imports reads
+at most one of them. A plain module directly under a layer package that the layout does not
 place is an unplaced module and is refused; at `v0.4.0` it was silent when nothing imported
 it. A deliberately shared module takes an `[exemptions]` entry with its reason. An escaping or dynamic import
 fails the check (exit 1). lint-imports' exit code is a verdict only when its output holds
