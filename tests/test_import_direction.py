@@ -143,6 +143,32 @@ FIXTURES = [
         FINDING,
         ("dynamic import", "runpy.run_path", f"{MANAGER}:2"),
     ),
+    # Review 1 of plumb #8, P3 (T2-D57): pkgutil.resolve_name imports by name; zipimporter loads
+    # a module from an archive by path.
+    Fixture(
+        "dynamic-pkgutil-resolve-name",
+        {MANAGER: 'import pkgutil\npkgutil.resolve_name("sandbox.engines.pricing.engine")\n'},
+        FINDING,
+        ("dynamic import", "pkgutil.resolve_name", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-pkgutil-resolve-name-aliased",
+        {MANAGER: 'from pkgutil import resolve_name\nresolve_name("sandbox.engines.pricing")\n'},
+        FINDING,
+        ("dynamic import", "pkgutil.resolve_name", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-zipimporter",
+        {MANAGER: 'import zipimport\nzipimport.zipimporter("x.zip")\n'},
+        FINDING,
+        ("dynamic import", "zipimport.zipimporter", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-zipimporter-aliased",
+        {MANAGER: 'from zipimport import zipimporter\nzipimporter("x.zip")\n'},
+        FINDING,
+        ("dynamic import", "zipimport.zipimporter", f"{MANAGER}:2"),
+    ),
     Fixture(
         # Case 3: two services in a package under a layer that the layout doesn't place.
         "unplaced-module",
@@ -200,6 +226,16 @@ def test_the_step_refuses_or_finds(fixture: Fixture, make_target, capsys) -> Non
     assert code == fixture.exit, out
     for text in fixture.says:
         assert text in out, (text, out)
+
+
+def test_importlib_reload_is_not_a_dynamic_import(make_target, capsys) -> None:
+    """T2-D55 ruled `importlib.reload` out: it reloads a module already imported by a statement,
+    which lint-imports reads (review 1 of plumb #8, P3, T2-D57)."""
+    root = make_target()
+    _apply(root, {MANAGER: "import importlib\nimport json\nimportlib.reload(json)\n"})
+    code, out = _step(root, capsys)
+    assert code == 0, out
+    assert "importlib.reload" not in out, out
 
 
 def test_a_refusal_also_prints_the_findings(make_target, capsys) -> None:
@@ -405,10 +441,19 @@ def test_no_code_path_reads_installed_package_metadata() -> None:
     from plumb.imports import manager, rules_engine
     from plumb.inputs import source_access
 
+    # An import of pkgutil, not the name: DYNAMIC names `pkgutil.resolve_name` as a form to find
+    # (review 1 of plumb #8, P3).
+    forbidden = (
+        "importlib.metadata",
+        "find_spec",
+        "site-packages",
+        "import pkgutil",
+        "from pkgutil",
+    )
     for module in (manager, rules_engine, source_access):
         text = inspect.getsource(module)
-        for forbidden in ("importlib.metadata", "find_spec", "site-packages", "pkgutil"):
-            assert forbidden not in text, (module.__name__, forbidden)
+        for name in forbidden:
+            assert name not in text, (module.__name__, name)
 
 
 # The first review of the T2-D43 walk (4e7aa4d): each case below failed on that commit.

@@ -28,6 +28,8 @@ DYNAMIC = frozenset(
         "importlib.machinery.ExtensionFileLoader",
         "runpy.run_module",
         "runpy.run_path",
+        "pkgutil.resolve_name",
+        "zipimport.zipimporter",
     }
 )
 
