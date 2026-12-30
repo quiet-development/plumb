@@ -1,9 +1,9 @@
 """The import-direction step's own rules (T2-D36). The composition and edge rules are true only if
 what they assume holds; these rules check it, on the same graph lint-imports reads.
 
-An unread file, an unplaced module and an unlisted module are refusals: the rules can't evaluate
-the tree. An escaping import and a dynamic import are forbidden imports, which no exemption
-allows.
+An unread file, an unplaced module, an unlisted module and an ambiguous module are refusals: the
+rules can't evaluate the tree. An escaping import and a dynamic import are forbidden imports,
+which no exemption allows.
 """
 
 import ast
@@ -23,6 +23,13 @@ DYNAMIC = frozenset(
         "importlib.util.spec_from_loader",
         "importlib.util.module_from_spec",
         "importlib.util.LazyLoader",
+        "importlib.machinery.SourceFileLoader",
+        "importlib.machinery.SourcelessFileLoader",
+        "importlib.machinery.ExtensionFileLoader",
+        "runpy.run_module",
+        "runpy.run_path",
+        "pkgutil.resolve_name",
+        "zipimport.zipimporter",
     }
 )
 
@@ -150,6 +157,10 @@ def _from_base(f: SourceFile, node: ast.ImportFrom) -> str | None:
 def _escaping(
     files: Iterable[SourceFile], root: str, in_repo: dict[str, NamedFile]
 ) -> Iterator[Site]:
+    """Each import whose name names a repository file by a name lint-imports doesn't read.
+
+    An escaping-import message quotes the shortest name that names the file: the `from` base
+    when it names the same file as the member, otherwise the member (T2-D57, P5)."""
     for f in files:
         for line, names in sorted(_absolute(f)):
             if _under_module(names[-1], root):
@@ -160,7 +171,9 @@ def _escaping(
             named = (n for n in names if not _under_module(n, root) and n in in_repo)
             hit = next(named, None)
             if hit:
-                yield Site(f.path, line, names[-1], in_repo[hit])
+                base = in_repo.get(names[-1])
+                label = names[-1] if base and base.path == in_repo[hit].path else hit
+                yield Site(f.path, line, label, in_repo[hit])
 
 
 def _dynamic(f: SourceFile) -> Iterator[Site]:

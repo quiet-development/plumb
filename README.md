@@ -8,7 +8,7 @@ layers (Client, Manager, Engine, ResourceAccess, Utility). Its design documents 
 |---|---|---|---|
 | `plumb config` | — | by hand, after a design document or the service layout changes | writes `importlinter.composition.toml` and `importlinter.edges.toml` |
 | `plumb config --check` | the config check | every PR | a stale config (exit 1, with a diff) |
-| `plumb imports` | the import-direction check: its own rules, before the composition rules | every PR | an escaping or dynamic import (exit 1); a refusal for an unread file, an unplaced module or an unlisted module (exit 2) |
+| `plumb imports` | the import-direction check: its own rules, before the composition rules | every PR | an escaping or dynamic import (exit 1); a refusal for an unread file, an unplaced module, an unlisted module or an ambiguous module (exit 2) |
 | `plumb check composition-rules` | the import-direction check: `plumb imports`, then lint-imports on the composition rules | every PR | what `plumb imports` reports, and imports the composition rules forbid (exit 1) |
 | `plumb check edge-rules` | the import-direction check: the refusals of `plumb imports`, then lint-imports on the edge rules | every PR (advisory until calibrated) | the refusals of `plumb imports` (exit 2), and imports the edge rules forbid (exit 1) |
 | `plumb conformance <document>` | the conformance check | once per delivered map | a match, surplus or shortfall per finding, on three surfaces (exit 1 if any finding is not a match); the same refusals as `plumb imports` (exit 2) |
@@ -52,8 +52,8 @@ jobs:
 ```
 
 Inputs: `check` (required), `root` (default `.`), `python-path` (default `src`, the one
-folder that holds the root package, relative to `root`; plumb sets lint-imports' PYTHONPATH
-from it). Run each check as its own job, so each is its own status check.
+folder that holds the root package, relative to `root`; plumb runs lint-imports in it). Run
+each check as its own job, so each is its own status check.
 From `v0.3.0`, `composition-rules` replaces `check: import-direction` and `edge-rules` replaces
 `check: import-edges`; the old names fail (exit 2). The check is the import-direction check, and
 the input names its rules (T2-D19). `v0.3.0` also changes the generated text (a rule's id and
@@ -69,10 +69,16 @@ contract whose protected package is not built yet is not checked (not a finding)
 reports such a service as a modules shortfall unless it is stranded, as at `v0.4.0`. A tree
 with an unread file, an unplaced module or an unlisted module is refused (exit 2) by `plumb check` and, from the
 same function, by `plumb conformance`, whose modules surface no longer reports an unplaced
-module as a surplus. A plain module directly under a layer package that the layout does not
+module as a surplus. So is an ambiguous module: a module name two or more files give, such as
+`foo.py` beside `foo/__init__.py`, or `foo.bar.py` beside `foo/bar.py`, since lint-imports reads
+at most one of them. A plain module directly under a layer package that the layout does not
 place is an unplaced module and is refused; at `v0.4.0` it was silent when nothing imported
 it. A deliberately shared module takes an `[exemptions]` entry with its reason. An escaping or dynamic import
-fails the check (exit 1). `plumb imports` reads the root package only in the `python-path`
+fails the check (exit 1). lint-imports' exit code is a verdict only when its output holds
+the contracts summary (`Contracts: N kept, M broken.`). Without one (for example a contract
+option lint-imports can't parse, or a crash because a module in the `python-path` folder is
+named like a standard-library module or a lint-imports dependency), `plumb check` refuses
+(exit 2) and prints lint-imports' output. `plumb imports` reads the root package only in the `python-path`
 folder: a target with its root package at the repo root sets `python-path: "."`, or the step
 refuses. `python-path` is now one folder, not a PYTHONPATH list: a value that names more than
 one (`src:gen`) is refused (exit 2). The dependencies are pinned exactly; Python's own version
@@ -98,8 +104,11 @@ is the service layout's `root_package`, in the `python-path` folder.
 
 - **Unread file** (a refusal): a `.py` file under the target's package that is not a module in
   the import graph, for example in a folder with no `__init__.py`. `plumb check` and
-  `plumb conformance` both refuse it (exit 2). Put an `__init__.py` in every folder under the
-  root package.
+  `plumb conformance` both refuse it (exit 2). When every segment of its path below the package
+  folder (each folder, and the file name less `.py`) is a Python identifier and not a keyword
+  (`class`, `import`), put an `__init__.py` in every folder under the root package. Otherwise no
+  import can name it: the message names the first segment no import can name and says to rename
+  it or move it out of the root package.
 - **Unplaced module** (a refusal): a module, a package or a plain `.py` file, directly under a
   layer or grouping package that the service layout places as no service, exemption or grouping
   package. `plumb check` and `plumb conformance` both refuse it (exit 2); both call one function,
@@ -112,6 +121,11 @@ is the service layout's `root_package`, in the `python-path` folder.
   and plumb's own rules do not, so both checks refuse it (exit 2): the reverse of an unread
   file, so plumb's rules read what `lint-imports` reads (T2-D51). Make the linked folder a real
   folder.
+- **Ambiguous module** (a refusal): a module name that two or more files in plumb's listing of
+  the target's package give, for example `foo.py` beside `foo/__init__.py`, or `foo.bar.py`
+  beside `foo/bar.py`. The import graph has one module for the name, so `lint-imports` reads at
+  most one of those files, and nothing says which. `plumb check` and `plumb conformance` both
+  refuse it (exit 2), naming every file: rename all but one (T2-D56).
 - **Escaping import** (a forbidden import): an import in the target's package whose dotted name
   is not under the root package and, read folder by folder from the `python-path` folder or the
   repository root (with or without `__init__.py`), names a file in the repository, whatever
@@ -128,8 +142,10 @@ is the service layout's `root_package`, in the `python-path` folder.
   crossed a folder with no `__init__.py`, it says to rename that folder or fix the import. Adding
   `__init__.py` does not fix it (T2-D43, as restated 2026-12-21).
 - **Dynamic import** (a forbidden import): an import in the target's package made by a call
-  (`importlib.import_module`, `__import__`, an `importlib.util` loader) rather than an import
-  statement. Only these named forms are found; `getattr(importlib, name)` gets past them.
+  (`importlib.import_module`, `__import__`, an `importlib.util` loader, an
+  `importlib.machinery` file loader, `runpy.run_module`, `runpy.run_path`,
+  `pkgutil.resolve_name`, `zipimport.zipimporter`) rather than an import statement. Only these
+  named forms are found; `getattr(importlib, name)` gets past them.
 
 No exemption allows an escaping or dynamic import. A refusal stops the step before
 `lint-imports`; a finding doesn't, so one run shows both causes.

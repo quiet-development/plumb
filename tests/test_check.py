@@ -464,7 +464,7 @@ def test_a_relative_import_past_a_dotted_root_is_escaping(dotted_root: Path, cap
     engine.write_text(engine.read_text() + "from .... import other\nfrom . import contract\n")
     code, out = _check(dotted_root, "composition-rules", capsys)
     assert code == 1, out
-    assert "`company` names `src/company/other.py`" in out, out
+    assert "`company.other` names `src/company/other.py`" in out, out
     assert out.count("escaping import:") == 1, out
 
 
@@ -679,3 +679,242 @@ def test_the_docs_say_edge_rules_also_refuses(capsys) -> None:
     readme = (root / "README.md").read_text(encoding="utf-8")
     row = next(line for line in readme.splitlines() if line.startswith("| `plumb check edge"))
     assert "(exit 2)" in row, row
+
+
+# The eighth review of 066a8c2, F3 (T2-D55): the config copy lint-imports reads is TOML.
+
+EVERY_HARD = "".join(chr(c) for c in [*range(0x20), 0x7F]) + '"\\é😀\n\t end'
+
+
+def test_the_copy_lint_imports_reads_round_trips() -> None:
+    """json.dumps wrote `\\ud83d\\ude00` for an astral char, which TOML refuses."""
+    import tomllib
+
+    from plumb.imports.lint_access import _toml
+
+    config = {
+        "tool": {
+            "importlinter": {
+                "root_package": EVERY_HARD,
+                "include_external_packages": False,
+                "contracts": [
+                    {
+                        "id": EVERY_HARD,
+                        "name": "😀 " + EVERY_HARD,
+                        "type": "protected",
+                        "protected_modules": [EVERY_HARD, "é", ""],
+                        "allowed_importers": [],
+                        "as_packages": True,
+                    }
+                ],
+            }
+        }
+    }
+    assert tomllib.loads(_toml(config)) == config
+
+
+def test_an_astral_char_in_a_contract_name_passes_edge_rules(make_target, capsys) -> None:
+    """It was exit 1: "Escaped character is not a Unicode scalar value"."""
+    root = make_target()
+    edges = root / EDGES
+    text = edges.read_text(encoding="utf-8")
+    edges.write_text(text.replace('name = "', 'name = "😀 ', 1), encoding="utf-8")
+    code, out = _check(root, "edge-rules", capsys)
+    assert code == 0, out
+
+
+# The combined review of v0.4.0..90b9687, C1 = C2 reopened (T2-D56): no summary, no verdict.
+
+NO_SUMMARY = "lint-imports gave no contracts summary, so no verdict. It printed:"
+# Review 1 of plumb #8, P4 (T2-D57): one possible cause, after lint-imports' whole output.
+POSSIBLE_SHADOWING = (
+    "If that doesn't say what to fix, one possible cause: the python-path folder holds a module "
+    "named like a standard-library module or a lint-imports dependency, and lint-imports loaded "
+    "it in place of its own. Rename it."
+)
+
+
+def test_a_lint_imports_crash_is_a_refusal_not_a_broken_contract(make_target, capsys) -> None:
+    """`src/typing_extensions.py` shadows lint-imports' own dependency: it crashed with exit 1
+    and a traceback, which plumb reported as a broken contract (exit 1)."""
+    root = make_target()
+    (root / "src/typing_extensions.py").write_text("x = 1\n")
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 2, out
+    assert f"{NO_SUMMARY}\n" in out, out
+    # lint-imports' whole output, each line indented; its error names the shadowing file.
+    assert re.search(r"\n  cannot import name .* from 'typing_extensions'", out), out
+    assert re.search(r"\n  .*src/typing_extensions\.py", out), out
+    assert out.rstrip().endswith(f"\n{POSSIBLE_SHADOWING}"), out
+
+
+def test_a_stdlib_named_module_beside_the_package_is_checked(make_target, capsys) -> None:
+    """`src/enum.py`: PYTHONPATH="." put it before the stdlib (exit 1); cwd alone does not."""
+    root = make_target()
+    (root / "src/enum.py").write_text("x = 1\n")
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 0, out
+    assert "Contracts: 6 kept, 0 broken." in out, out
+
+
+def test_lint_imports_does_not_inherit_the_caller_s_pythonpath(
+    make_target, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Review 1 of plumb #8, P1 (T2-D57): a caller's PYTHONPATH reached lint-imports, so a
+    `typing_extensions.py` on it crashed lint-imports (exit 2, no summary). plumb runs in this
+    process, so setting the variable here changes only the subprocess's environment."""
+    root = make_target()
+    shadow = tmp_path / "shadow"
+    shadow.mkdir()
+    (shadow / "typing_extensions.py").write_text("x = 1\n")
+    monkeypatch.setenv("PYTHONPATH", str(shadow))
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 0, out
+    assert "Contracts: 6 kept, 0 broken." in out, out
+
+
+def test_a_broken_contract_is_still_a_finding(make_target, capsys) -> None:
+    root = make_target()
+    engine = root / "src/sandbox/engines/pricing/engine.py"
+    engine.write_text(engine.read_text() + "import sandbox.access.orders.contract\n")
+    code, out = _check(root, "edge-rules", capsys)
+    assert code == 1, out
+    assert "Contracts: 8 kept, 1 broken." in out, out
+
+
+def test_the_summary_check_reads_the_pinned_lint_imports_output(make_target, lint: Lint) -> None:
+    """Real output of the pinned lint-imports, kept and broken: a format change in a future pin
+    turns this red."""
+    from plumb.imports import lint_access
+
+    root = make_target()
+    kept = lint(root, COMPOSITION)
+    assert kept.returncode == 0, kept.stdout + kept.stderr
+    assert lint_access._summarised(kept.stdout + kept.stderr)
+    engine = root / "src/sandbox/engines/pricing/engine.py"
+    engine.write_text(engine.read_text() + "import sandbox.access.orders.contract\n")
+    broken = lint(root, EDGES)
+    assert broken.returncode == 1, broken.stdout + broken.stderr
+    assert lint_access._summarised(broken.stdout + broken.stderr)
+    assert not lint_access._summarised("Traceback (most recent call last):\nImportError: x\n")
+
+
+def test_exit_0_with_no_summary_is_a_refusal(make_target, monkeypatch) -> None:
+    from plumb.imports import lint_access
+    from plumb.inputs.contracts import PlumbError
+
+    root = make_target()
+    access = lint_access.LintAccess(root, "src")
+    config = access.read(COMPOSITION)
+    done = subprocess.CompletedProcess([], 0, stdout="\nsomething else\n\n", stderr="")
+    monkeypatch.setattr(lint_access.subprocess, "run", lambda *a, **k: done)
+    with pytest.raises(PlumbError) as raised:
+        access.run(config)
+    assert str(raised.value) == f"{NO_SUMMARY}\n  something else\n{POSSIBLE_SHADOWING}"
+
+
+def test_no_output_and_no_summary_is_a_refusal(make_target, monkeypatch) -> None:
+    from plumb.inputs.contracts import PlumbError
+
+    with pytest.raises(PlumbError) as raised:
+        _mocked_run(make_target, monkeypatch, 1, "\n")
+    assert str(raised.value) == f"{NO_SUMMARY}\n  (no output)\n{POSSIBLE_SHADOWING}"
+
+
+def _contract_option(root: Path, old: str, new: str) -> None:
+    """Edits the composition config's first contract, "No calls up (...)", a layers contract."""
+    config = root / COMPOSITION
+    text = config.read_text(encoding="utf-8")
+    assert text.count(old) >= 1, text
+    config.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+def test_a_contract_option_lint_imports_can_t_parse_is_printed_whole(make_target, capsys) -> None:
+    """P4: only the last line was quoted, `exhaustive: Could not parse a boolean from 'maybe'.`,
+    which names no contract, and the shadowing hint read as the diagnosis."""
+    root = make_target()
+    _contract_option(root, "exhaustive = true", 'exhaustive = "maybe"')
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 2, out
+    assert f"{NO_SUMMARY}\n" in out, out
+    assert re.search(r'\n  Contract "No calls up \(.*is not configured correctly:', out), out
+    assert "exhaustive: Could not parse a boolean from 'maybe'." in out, out
+    assert out.rstrip().endswith(f"\n{POSSIBLE_SHADOWING}"), out
+
+
+def test_an_unknown_contract_type_is_printed_whole(make_target, capsys) -> None:
+    """P4: `Its last line: nosuch` said nothing a user could act on."""
+    root = make_target()
+    _contract_option(root, 'type = "layers"', 'type = "nosuch"')
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 2, out
+    assert f"{NO_SUMMARY}\n" in out, out
+    # After lint-imports' banner, its one line of its own.
+    assert f"\n  nosuch\n{POSSIBLE_SHADOWING}" in out, out
+
+
+def test_the_docs_name_the_ambiguous_module_and_the_no_summary_refusal(capsys) -> None:
+    """P8: action.yml listed three refusals, and the help said exit 2 came only from
+    `plumb imports`."""
+    with pytest.raises(SystemExit):
+        main(["check", "--help"])
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "refuse (exit 2) a lint-imports run that prints no contracts summary" in help_text, (
+        help_text
+    )
+    root = Path(__file__).resolve().parents[1]
+    action = " ".join((root / "action.yml").read_text(encoding="utf-8").split())
+    assert (
+        "an unread file, an unplaced module, an unlisted module or an ambiguous module. Both also "
+        "refuse (exit 2) a lint-imports run that prints no contracts summary, since its exit code "
+        "is then no verdict."
+    ) in action, action
+    readme = " ".join((root / "README.md").read_text(encoding="utf-8").split())
+    assert (
+        "- **Ambiguous module** (a refusal): a module name that two or more files in plumb's "
+        "listing of the target's package give"
+    ) in readme
+    assert "`plumb check` refuses (exit 2) and prints lint-imports' output." in readme
+
+
+# Review 1 of plumb #8, P2 (T2-D57): the summary's broken count is the verdict; an exit code
+# that disagrees with it is a refusal.
+
+
+def _mocked_run(make_target, monkeypatch, code: int, stdout: str):
+    from plumb.imports import lint_access
+
+    root = make_target()
+    access = lint_access.LintAccess(root, "src")
+    config = access.read(COMPOSITION)
+    done = subprocess.CompletedProcess([], code, stdout=stdout, stderr="")
+    monkeypatch.setattr(lint_access.subprocess, "run", lambda *a, **k: done)
+    return access.run(config)
+
+
+@pytest.mark.parametrize(
+    ("code", "summary"),
+    [(1, "Contracts: 6 kept, 0 broken."), (0, "Contracts: 5 kept, 1 broken.")],
+)
+def test_an_exit_code_that_disagrees_with_the_summary_is_a_refusal(
+    make_target, monkeypatch, code: int, summary: str
+) -> None:
+    from plumb.inputs.contracts import PlumbError
+
+    with pytest.raises(PlumbError) as raised:
+        _mocked_run(make_target, monkeypatch, code, f"x\n{summary}\n\nlast words\n")
+    assert str(raised.value) == (
+        f"lint-imports' exit code ({code}) and its summary disagree, so no verdict. "
+        f"Its summary: {summary} Its last line: last words"
+    )
+
+
+@pytest.mark.parametrize(
+    ("code", "summary", "verdict"),
+    [(1, "Contracts: 5 kept, 1 broken.", 1), (0, "Contracts: 6 kept, 0 broken.", 0)],
+)
+def test_the_verdict_is_the_summary_s_broken_count(
+    make_target, monkeypatch, code: int, summary: str, verdict: int
+) -> None:
+    run = _mocked_run(make_target, monkeypatch, code, f"x\n{summary}\n")
+    assert run.code == verdict

@@ -1,6 +1,8 @@
 """DTOs and errors for the inputs both subsystems read: the service layout and design documents."""
 
 import ast
+import keyword
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -181,22 +183,43 @@ class NamedFile:
 
 
 @dataclass(frozen=True, slots=True)
+class UnreadFile:
+    path: str  # from the target repo root
+    # The first path segment below the package folder (a folder, or the file name less `.py`)
+    # that no import can name: not a Python identifier, or a keyword. A file whose stem is empty
+    # gives its file name (`.py`). None if every segment is nameable.
+    unnameable: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class AmbiguousModule:
+    module: str
+    paths: tuple[str, ...]  # every listed file that gives the name, sorted; two or more
+
+
+@dataclass(frozen=True, slots=True)
 class Refusals:
     """What makes a tree one no rule can evaluate (T2-D36, T2-D39): a refusal, exit 2."""
 
-    unread_files: tuple[str, ...]  # a `.py` file under the package that is not in the graph
+    unread_files: tuple[UnreadFile, ...]  # a `.py` file under the package not in the graph
     unplaced_modules: tuple[str, ...]  # `place_packages`' fourth group
     unlisted_modules: tuple[str, ...]  # a graph module plumb's listing has no file for
+    ambiguous_modules: tuple[AmbiguousModule, ...]  # a module name two or more listed files give
 
     def __bool__(self) -> bool:
-        return bool(self.unread_files or self.unplaced_modules or self.unlisted_modules)
+        return bool(
+            self.unread_files
+            or self.unplaced_modules
+            or self.unlisted_modules
+            or self.ambiguous_modules
+        )
 
     def lines(self) -> list[str]:
         return (
             [
-                f"unread file {path}: not a module in the import graph, so no rule reads it. "
-                "Put an __init__.py in every folder under the root package"
-                for path in self.unread_files
+                f"unread file {f.path}: not a module in the import graph, so no rule reads it. "
+                + _unread_remedy(f.unnameable)
+                for f in self.unread_files
             ]
             + [
                 f"unplaced module {module}: {LAYOUT_FILE} places it as no service, exemption "
@@ -211,16 +234,63 @@ class Refusals:
                 "usual cause: make it a real folder"
                 for module in self.unlisted_modules
             ]
+            + [
+                f"ambiguous module {a.module}: {_joined(a.paths)} give this name, and a module "
+                "name names one file, so no rule reads the others' imports: rename all but one"
+                for a in self.ambiguous_modules
+            ]
         )
+
+
+def _unread_remedy(segment: str | None) -> str:
+    """Each reason is true of its case: a keyword is an identifier (T2-D57, P7)."""
+    if segment is None:
+        return "Put an __init__.py in every folder under the root package"
+    kind = "a Python keyword" if keyword.iskeyword(segment) else "not a Python identifier"
+    return (
+        f'"{segment}" is {kind}, so no import can name it: '
+        "rename it, or move it out of the root package"
+    )
+
+
+def _joined(items: tuple[str, ...]) -> str:
+    """`a and b`, `a, b and c`."""
+    return f"{', '.join(items[:-1])} and {items[-1]}"
 
 
 def refusals(layout: ServiceLayout, source: Source) -> Refusals:
     """The one rule for a tree the checks can't evaluate; both checks call it. The file list
     and the graph are compared both ways, so plumb's rules read what lint-imports reads
-    (T2-D36, T2-D51): grimp gives no file per module, so the list can't be built from it."""
-    listed = {f.module for f in source.files}
+    (T2-D36, T2-D51): grimp gives no file per module, so the list can't be built from it.
+    An unread file's path, not its module, gives the segment no import can name: for
+    `some.module.py` it is `some.module` (the eighth review of 066a8c2, F1). The list must
+    give each module name to at most one file: the graph has one module per name, so of two
+    files that give one name lint-imports reads at most one (T2-D56)."""
+    by_module: dict[str, list[str]] = defaultdict(list)
+    for f in source.files:
+        by_module[f.module].append(f.path)
+    listed = set(by_module)
     return Refusals(
-        unread_files=tuple(f.path for f in source.files if f.module not in source.graph_modules),
+        unread_files=tuple(
+            UnreadFile(f.path, _unnameable(f.path, source.package_dir))
+            for f in source.files
+            if f.module not in source.graph_modules
+        ),
         unplaced_modules=place_packages(layout, source.graph_modules).unplaced,
         unlisted_modules=tuple(sorted(source.graph_modules - listed)),
+        ambiguous_modules=tuple(
+            AmbiguousModule(module, tuple(sorted(paths)))
+            for module, paths in sorted(by_module.items())
+            if len(paths) > 1
+        ),
     )
+
+
+def _unnameable(path: str, package_dir: str) -> str | None:
+    """The first segment of `path` below `package_dir` that no import can name: a folder name,
+    or the file name less its final `.py`, that is not a Python identifier or is a keyword
+    (T2-D57, P7). A file whose stem is empty gives its file name, `.py` (P10). None if every
+    segment is nameable."""
+    *folders, name = path.removeprefix(f"{package_dir}/").split("/")
+    stem = name.removesuffix(".py") or name
+    return next((s for s in (*folders, stem) if not s.isidentifier() or keyword.iskeyword(s)), None)

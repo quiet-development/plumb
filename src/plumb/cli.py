@@ -45,8 +45,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     check_text = (
         "the import-direction check: lint-imports on the composition or edge rules. Both rules "
-        "first run the refusals (exit 2) of `plumb imports`; only composition-rules also "
-        "reports escaping and dynamic imports (exit 1)"
+        "first run the refusals (exit 2) of `plumb imports`, and refuse (exit 2) a lint-imports "
+        "run that prints no contracts summary; only composition-rules also reports escaping and "
+        "dynamic imports (exit 1)"
     )
     check = commands.add_parser("check", help=check_text, description=check_text)
     check.add_argument("rules", choices=sorted(RULES), help="which rules")
@@ -60,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
         # input is checked: a folder plumb finds itself (conformance) may hold `:` in its path.
         print(
             f"plumb: python-path {args.python_path!r}: one folder, the one that holds the root "
-            "package; plumb sets lint-imports' PYTHONPATH from it",
+            "package; plumb runs lint-imports in it",
             file=sys.stderr,
         )
         return 2
@@ -138,7 +139,12 @@ def _check_lines(report: RulesReport) -> list[str]:
 
 def _imports_lines(report: ImportsReport) -> list[str]:
     if report.ok:
-        return ["no unread file, unplaced or unlisted module, escaping import or dynamic import"]
+        return [
+            (
+                "no unread file, unplaced, unlisted or ambiguous module, escaping import or "
+                "dynamic import"
+            )
+        ]
     lines = []
     if report.refused:
         lines.append("refusal (exit 2): the import-direction check can't evaluate this tree")

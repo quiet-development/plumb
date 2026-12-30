@@ -23,6 +23,7 @@ from plumb.cli import main
 Lint = Callable[[Path, str], subprocess.CompletedProcess[str]]
 COMPOSITION = "importlinter.composition.toml"
 ENGINE = "src/sandbox/engines/pricing/engine.py"
+MANAGER = "src/sandbox/managers/ordering/loader.py"  # a new file in a Manager
 SHEBANG = "#!/usr/bin/env python\n"
 REFUSAL, FINDING = 2, 1
 
@@ -93,6 +94,81 @@ FIXTURES = [
         FINDING,
         ("dynamic import", "importlib.util.spec_from_file_location"),
     ),
+    # The eighth review of 066a8c2, F5 (T2-D55): loaders and runpy load a file by path.
+    Fixture(
+        "dynamic-source-file-loader",
+        {
+            MANAGER: "import importlib.machinery\n"
+            f'importlib.machinery.SourceFileLoader("x", "{ENGINE}").load_module()\n'
+        },
+        FINDING,
+        ("dynamic import", "importlib.machinery.SourceFileLoader", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-source-file-loader-aliased",
+        {
+            MANAGER: "from importlib.machinery import SourceFileLoader\n"
+            f'SourceFileLoader("x", "{ENGINE}").load_module()\n'
+        },
+        FINDING,
+        ("dynamic import", "importlib.machinery.SourceFileLoader", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-sourceless-file-loader",
+        {
+            MANAGER: "import importlib.machinery as m\n"
+            'm.SourcelessFileLoader("x", "engine.pyc").load_module()\n'
+        },
+        FINDING,
+        ("dynamic import", "importlib.machinery.SourcelessFileLoader", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-extension-file-loader",
+        {
+            MANAGER: "from importlib import machinery\n"
+            'machinery.ExtensionFileLoader("x", "engine.so").load_module()\n'
+        },
+        FINDING,
+        ("dynamic import", "importlib.machinery.ExtensionFileLoader", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-runpy-run-module",
+        {MANAGER: 'import runpy\nrunpy.run_module("sandbox.engines.pricing.engine")\n'},
+        FINDING,
+        ("dynamic import", "runpy.run_module", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-runpy-run-path",
+        {MANAGER: f'from runpy import run_path\nrun_path("{ENGINE}")\n'},
+        FINDING,
+        ("dynamic import", "runpy.run_path", f"{MANAGER}:2"),
+    ),
+    # Review 1 of plumb #8, P3 (T2-D57): pkgutil.resolve_name imports by name; zipimporter loads
+    # a module from an archive by path.
+    Fixture(
+        "dynamic-pkgutil-resolve-name",
+        {MANAGER: 'import pkgutil\npkgutil.resolve_name("sandbox.engines.pricing.engine")\n'},
+        FINDING,
+        ("dynamic import", "pkgutil.resolve_name", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-pkgutil-resolve-name-aliased",
+        {MANAGER: 'from pkgutil import resolve_name\nresolve_name("sandbox.engines.pricing")\n'},
+        FINDING,
+        ("dynamic import", "pkgutil.resolve_name", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-zipimporter",
+        {MANAGER: 'import zipimport\nzipimport.zipimporter("x.zip")\n'},
+        FINDING,
+        ("dynamic import", "zipimport.zipimporter", f"{MANAGER}:2"),
+    ),
+    Fixture(
+        "dynamic-zipimporter-aliased",
+        {MANAGER: 'from zipimport import zipimporter\nzipimporter("x.zip")\n'},
+        FINDING,
+        ("dynamic import", "zipimport.zipimporter", f"{MANAGER}:2"),
+    ),
     Fixture(
         # Case 3: two services in a package under a layer that the layout doesn't place.
         "unplaced-module",
@@ -150,6 +226,16 @@ def test_the_step_refuses_or_finds(fixture: Fixture, make_target, capsys) -> Non
     assert code == fixture.exit, out
     for text in fixture.says:
         assert text in out, (text, out)
+
+
+def test_importlib_reload_is_not_a_dynamic_import(make_target, capsys) -> None:
+    """T2-D55 ruled `importlib.reload` out: it reloads a module already imported by a statement,
+    which lint-imports reads (review 1 of plumb #8, P3, T2-D57)."""
+    root = make_target()
+    _apply(root, {MANAGER: "import importlib\nimport json\nimportlib.reload(json)\n"})
+    code, out = _step(root, capsys)
+    assert code == 0, out
+    assert "importlib.reload" not in out, out
 
 
 def test_a_refusal_also_prints_the_findings(make_target, capsys) -> None:
@@ -355,10 +441,19 @@ def test_no_code_path_reads_installed_package_metadata() -> None:
     from plumb.imports import manager, rules_engine
     from plumb.inputs import source_access
 
+    # An import of pkgutil, not the name: DYNAMIC names `pkgutil.resolve_name` as a form to find
+    # (review 1 of plumb #8, P3).
+    forbidden = (
+        "importlib.metadata",
+        "find_spec",
+        "site-packages",
+        "import pkgutil",
+        "from pkgutil",
+    )
     for module in (manager, rules_engine, source_access):
         text = inspect.getsource(module)
-        for forbidden in ("importlib.metadata", "find_spec", "site-packages", "pkgutil"):
-            assert forbidden not in text, (module.__name__, forbidden)
+        for name in forbidden:
+            assert name not in text, (module.__name__, name)
 
 
 # The first review of the T2-D43 walk (4e7aa4d): each case below failed on that commit.
@@ -373,7 +468,7 @@ def test_a_name_that_reaches_the_package_by_another_name_is_escaping(make_target
     code, out = _step(root, capsys)
     assert code == FINDING, out
     assert (
-        "`src.sandbox.access.orders` names `src/sandbox/access/orders/access.py`, inside "
+        "`src.sandbox.access.orders.access` names `src/sandbox/access/orders/access.py`, inside "
         "`src/sandbox/` by a name lint-imports doesn't read" in out
     ), out
     assert "Import it as `sandbox.access.orders.access`." in out, out
@@ -434,7 +529,8 @@ def test_a_name_that_reaches_an_init_on_the_way_names_it(make_target, capsys) ->
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
-def test_a_folder_plumb_cannot_read_is_a_refusal(make_target, capsys) -> None:
+def test_a_folder_plumb_cannot_read_names_no_file(make_target, capsys) -> None:
+    """It was a refusal (exit 2); T2-D56, C4: an entry the walk can't read names no file."""
     root = make_target()
     _apply(root, {"data/loader.py": "X = 1\n", ENGINE: "from data import loader\n"})
     (root / "data").chmod(0)
@@ -442,8 +538,7 @@ def test_a_folder_plumb_cannot_read_is_a_refusal(make_target, capsys) -> None:
         code, out = _step(root, capsys)
     finally:
         (root / "data").chmod(0o755)
-    assert code == REFUSAL, out
-    assert "data" in out and "can't read" in out, out
+    assert code == 0, out
 
 
 # The review of 4416ba6.
@@ -614,3 +709,466 @@ def test_the_same_file_in_a_real_folder_is_still_a_finding(make_target, capsys) 
     assert code == FINDING, out
     assert "dynamic import (importlib.import_module)" in out, out
     assert "unlisted module" not in out, out
+
+
+def test_a_manager_loading_an_engine_by_path_fails_composition_rules(make_target, capsys) -> None:
+    """The eighth review's F5 probe: it passed composition-rules (exit 0)."""
+    root = make_target()
+    _apply(
+        root,
+        {
+            MANAGER: "import importlib.machinery\n"
+            f'importlib.machinery.SourceFileLoader("x", "{ENGINE}").load_module()\n'
+        },
+    )
+    code, out = _composition(root, capsys)
+    assert code == FINDING, out
+    assert "dynamic import (importlib.machinery.SourceFileLoader)" in out, out
+
+
+# The eighth review of 066a8c2, F1 (T2-D55): an unread file whose path below the package folder
+# has a segment no import can name is told to rename it, not to add an __init__.py.
+
+ENGINES = "src/sandbox/engines"
+NOT_IDENTIFIER = {
+    f"{ENGINES}/.ipynb_checkpoints/pricing-checkpoint.py": ".ipynb_checkpoints",
+    f"{ENGINES}/.hidden/__init__.py": ".hidden",
+    f"{ENGINES}/.hidden/mod.py": ".hidden",
+    f"{ENGINES}/pricing/.scratch.py": ".scratch",
+    f"{ENGINES}/v1.2/m.py": "v1.2",
+    f"{ENGINES}/pricing/some.module.py": "some.module",
+}
+NO_INIT = f"{ENGINES}/pricing/helpers/util.py"
+
+
+def test_an_unread_file_names_a_segment_no_import_can_name(make_target, capsys) -> None:
+    from plumb.inputs.contracts import refusals
+    from plumb.inputs.service_layout_access import ServiceLayoutAccess
+    from plumb.inputs.source_access import SourceAccess
+
+    root = make_target()
+    _apply(root, {path: "X = 1\n" for path in [*NOT_IDENTIFIER, NO_INIT]})
+    layout = ServiceLayoutAccess(root).read()
+    read = SourceAccess(root, "src", remedy="").read("sandbox", parse=False)
+    lines = refusals(layout, read).lines()
+    for path, segment in NOT_IDENTIFIER.items():
+        said = [line for line in lines if line.startswith(f"unread file {path}: ")]
+        assert said == [
+            f"unread file {path}: not a module in the import graph, so no rule reads it. "
+            + f'"{segment}" is not a Python identifier, so no import can name it: rename it, or '
+            + "move it out of the root package"
+        ], (path, lines)
+    said = [line for line in lines if line.startswith(f"unread file {NO_INIT}: ")]
+    assert said == [
+        f"unread file {NO_INIT}: not a module in the import graph, so no rule reads it. "
+        + "Put an __init__.py in every folder under the root package"
+    ], lines
+    code, out = _composition(root, capsys)
+    assert code == REFUSAL, out
+
+
+# Review 1 of plumb #8, P7 and P10 (T2-D57): a keyword is an identifier no import can name, and
+# a file named `.py` has an empty stem; each got the advice to add an __init__.py.
+
+UNREAD = "not a module in the import graph, so no rule reads it. "
+UNNAMEABLE = "so no import can name it: rename it, or move it out of the root package"
+
+
+def test_an_unread_file_gives_a_reason_true_of_its_segment(make_target, capsys) -> None:
+    from plumb.inputs.contracts import refusals
+    from plumb.inputs.service_layout_access import ServiceLayoutAccess
+    from plumb.inputs.source_access import SourceAccess
+
+    keyword, plain, empty = (
+        f"{ENGINES}/class/m.py",
+        f"{ENGINES}/klass/m.py",
+        f"{ENGINES}/pricing/.py",
+    )
+    root = make_target()
+    _apply(root, {path: "X = 1\n" for path in (keyword, plain, empty)})
+    layout = ServiceLayoutAccess(root).read()
+    read = SourceAccess(root, "src", remedy="").read("sandbox", parse=False)
+    lines = refusals(layout, read).lines()
+    assert f'unread file {keyword}: {UNREAD}"class" is a Python keyword, {UNNAMEABLE}' in lines
+    assert (
+        f"unread file {plain}: {UNREAD}Put an __init__.py in every folder under the root package"
+        in lines
+    )
+    assert f'unread file {empty}: {UNREAD}".py" is not a Python identifier, {UNNAMEABLE}' in lines
+    code, out = _composition(root, capsys)
+    assert code == REFUSAL, out
+
+
+def test_a_hyphen_in_a_file_name_in_a_package_is_not_refused(make_target, capsys) -> None:
+    """The verdict is unchanged: grimp reads `price-rules.py`, so it is no unread file."""
+    root = make_target()
+    _apply(root, {f"{ENGINES}/pricing/price-rules.py": "X = 1\n"})
+    code, out = _composition(root, capsys)
+    assert code == 0, out
+
+
+# The eighth review of 066a8c2, F6 (T2-D55): a listed file is shown by its listed path, and one
+# that links out of the repository is a refusal.
+
+COMPAT = "src/sandbox/engines/pricing/compat.py"
+VENDORED = 'import importlib\nimportlib.import_module("x")\n'
+
+
+def test_a_linked_file_is_named_by_its_listed_path(make_target, capsys) -> None:
+    """It said `vendor/compat.py:2`, the link's target, while its module came from the link."""
+    root = make_target()
+    _apply(root, {"vendor/compat.py": VENDORED})
+    (root / COMPAT).symlink_to("../../../../vendor/compat.py")
+    code, out = _composition(root, capsys)
+    assert code == FINDING, out
+    assert f"{COMPAT}:2" in out, out
+    assert "vendor/compat.py" not in out, out
+
+
+def test_a_file_linked_from_outside_the_repo_is_a_refusal(make_target, tmp_path, capsys) -> None:
+    """It said "<abs> resolves outside the repo root <abs>"."""
+    root = make_target()
+    outside = tmp_path / "outside.py"
+    outside.write_text(VENDORED, encoding="utf-8")
+    (root / COMPAT).symlink_to(outside)
+    code, out = _composition(root, capsys)
+    assert code == REFUSAL, out
+    assert (
+        f"{COMPAT}: links outside the repository, and plumb reads only the repository tree: "
+        "make it a real file"
+    ) in out, out
+    assert str(tmp_path) not in out, out
+
+
+# The combined review of v0.4.0..90b9687 (T2-D56).
+
+
+@pytest.mark.parametrize("statement", ["from tools import helper\n", "import tools.helper\n"])
+def test_an_escaping_import_is_labelled_by_the_name_that_names_the_file(
+    make_target, statement: str, capsys
+) -> None:
+    """C5: `from tools import helper` said `tools` names `tools/helper.py`; `tools` names none."""
+    root = make_target()
+    _apply(root, {"tools/helper.py": "X = 1\n", ENGINE: statement})
+    code, out = _step(root, capsys)
+    assert code == FINDING, out
+    assert "`tools.helper` names `tools/helper.py`" in out, out
+
+
+@pytest.mark.parametrize(
+    ("files", "statement", "says"),
+    [
+        (
+            {"tools.py": "def helper(): ...\n"},
+            "from tools import helper\n",
+            "`tools` names `tools.py`",
+        ),
+        (
+            {"tools/helper.py": "X = 1\n"},
+            "from tools import helper\n",
+            "`tools.helper` names `tools/helper.py`",
+        ),
+        (
+            {"tools/__init__.py": "", "tools/helper.py": "X = 1\n"},
+            "from tools import helper\n",
+            "`tools.helper` names `tools/helper.py`",
+        ),
+        ({"tools.py": "X = 1\n"}, "import tools\n", "`tools` names `tools.py`"),
+    ],
+)
+def test_an_escaping_import_is_labelled_by_the_shortest_name_that_names_the_file(
+    make_target, files: dict[str, str], statement: str, says: str, capsys
+) -> None:
+    """Review 1 of plumb #8, P5 (T2-D57): after C5, `from tools import helper` with `helper` a
+    function in `tools.py` said `tools.helper` names `tools.py`, and no module `tools.helper`
+    exists. The `from` base is the label when it names the same file as the member."""
+    root = make_target()
+    _apply(root, {**files, ENGINE: statement})
+    code, out = _step(root, capsys)
+    assert code == FINDING, out
+    assert says in out, out
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_repo_folder_plumb_cannot_list_names_no_file(make_target, capsys) -> None:
+    """C4: a root-owned `json/` at the repo root (a docker volume, a cache) made `import json`
+    a refusal locally, though CI, which has no such folder, finds no file."""
+    root = make_target()
+    _apply(root, {"json/__init__.py": "", ENGINE: "import json\n"})
+    (root / "json").chmod(0)
+    try:
+        code, out = _composition(root, capsys)
+    finally:
+        (root / "json").chmod(0o755)
+    assert code == 0, out
+    assert "Contracts: 6 kept, 0 broken." in out, out
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_repo_folder_plumb_can_list_but_not_search_names_no_file(make_target, capsys) -> None:
+    """C4: `data/` lists `__init__.py`, but stat on it is refused."""
+    root = make_target()
+    _apply(root, {"data/__init__.py": "", "data/loader.py": "X = 1\n", ENGINE: "import data\n"})
+    (root / "data").chmod(0o444)
+    try:
+        code, out = _composition(root, capsys)
+    finally:
+        (root / "data").chmod(0o755)
+    assert code == 0, out
+    assert "Contracts: 6 kept, 0 broken." in out, out
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_package_folder_plumb_cannot_list_is_still_a_refusal(make_target, capsys) -> None:
+    """C4 leaves `_listed`'s refusal (fbb58ec): under the package, coverage is at stake."""
+    root = make_target()
+    _apply(root, {f"{IMPL}/__init__.py": "", f"{IMPL}/x.py": "X = 1\n"})
+    (root / IMPL).chmod(0)
+    try:
+        code, out = _composition(root, capsys)
+    finally:
+        (root / IMPL).chmod(0o755)
+    assert code == REFUSAL, out
+    assert "impl: can't read it" in out, out
+
+
+def test_the_walk_reads_an_entry_it_can_t_test_as_naming_no_file(make_target, monkeypatch) -> None:
+    """C4: `_is` getting an OSError means the entry names no file, as a link loop does."""
+    from plumb.inputs import source_access
+
+    root = make_target().resolve()
+    _apply(root, {"pkg/__init__.py": "", "pkg/mod.py": "X = 1\n"})
+    is_file = Path.is_file
+
+    def refused(path: Path) -> bool:
+        if path.name == "mod.py":
+            raise PermissionError(13, "Permission denied", str(path))
+        return is_file(path)
+
+    monkeypatch.setattr(Path, "is_file", refused)
+    found = source_access._walk(root, ["pkg", "mod"], None, root)
+    assert found == (root / "pkg" / "__init__.py", None), found
+
+
+# The combined review of v0.4.0..90b9687, C3 (T2-D56, Juval; noun Eric): two listed files that
+# give one module name are an ambiguous module. The graph has one node for the name, so
+# lint-imports reads at most one of the files and the others' imports go unchecked.
+
+PRICING = f"{ENGINES}/pricing"
+UPWARD = "from sandbox.managers.ordering import manager\n"
+
+
+def _ambiguous(module: str, *paths: str) -> str:
+    named = ", ".join(paths[:-1]) + f" and {paths[-1]}"
+    return (
+        f"ambiguous module {module}: {named} give this name, and a module name names one file, "
+        "so no rule reads the others' imports: rename all but one"
+    )
+
+
+def _rules(rules: str, root: Path, capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
+    code = main(["check", rules, "--root", str(root), "--python-path", "src"])
+    out = capsys.readouterr()
+    return code, out.out + out.err
+
+
+@pytest.mark.parametrize("rules", ["composition-rules", "edge-rules"])
+def test_a_dotted_file_beside_its_package_path_is_an_ambiguous_module(
+    make_target, capsys, rules: str
+) -> None:
+    """Probe c3s: the upward import in `foo.bar.py` passed both checks (exit 0)."""
+    root = make_target()
+    _apply(
+        root,
+        {
+            f"{PRICING}/foo/__init__.py": "",
+            f"{PRICING}/foo/bar.py": "x = 1\n",
+            f"{PRICING}/foo.bar.py": UPWARD,
+        },
+    )
+    code, out = _rules(rules, root, capsys)
+    assert code == REFUSAL, out
+    line = _ambiguous(
+        "sandbox.engines.pricing.foo.bar", f"{PRICING}/foo.bar.py", f"{PRICING}/foo/bar.py"
+    )
+    assert line in out, out
+
+
+def test_a_dynamic_import_in_a_dotted_file_is_an_ambiguous_module(make_target, capsys) -> None:
+    """Probe c3: the dynamic import in `foo.bar.py`, beside `foo/bar.py`."""
+    root = make_target()
+    _apply(
+        root,
+        {
+            f"{PRICING}/foo/__init__.py": "",
+            f"{PRICING}/foo/bar.py": "x = 1\n",
+            f"{PRICING}/foo.bar.py": VENDORED,
+        },
+    )
+    code, out = _composition(root, capsys)
+    assert code == REFUSAL, out
+    line = _ambiguous(
+        "sandbox.engines.pricing.foo.bar", f"{PRICING}/foo.bar.py", f"{PRICING}/foo/bar.py"
+    )
+    assert line in out, out
+
+
+@pytest.mark.parametrize(
+    "edits",
+    [
+        # bq2: the upward import in `foo/__init__.py` passed both checks (exit 0).
+        {f"{PRICING}/foo/__init__.py": UPWARD, f"{PRICING}/foo.py": "x = 1\n"},
+        # bq1: the upward import in `foo.py` gave exit 1; the tree is refused all the same.
+        {f"{PRICING}/foo/__init__.py": "x = 1\n", f"{PRICING}/foo.py": UPWARD},
+    ],
+    ids=["bq2-import-in-init", "bq1-import-in-module"],
+)
+@pytest.mark.parametrize("rules", ["composition-rules", "edge-rules"])
+def test_a_module_beside_a_package_of_its_name_is_an_ambiguous_module(
+    make_target, capsys, rules: str, edits: dict[str, str]
+) -> None:
+    root = make_target()
+    _apply(root, edits)
+    code, out = _rules(rules, root, capsys)
+    assert code == REFUSAL, out
+    line = _ambiguous(
+        "sandbox.engines.pricing.foo", f"{PRICING}/foo.py", f"{PRICING}/foo/__init__.py"
+    )
+    assert line in out, out
+
+
+def test_a_dotted_file_alone_is_an_unread_file_not_an_ambiguous_module(make_target, capsys) -> None:
+    """Probe c3c: no `foo/bar.py`, so one file gives the name; the F1 wording stands."""
+    root = make_target()
+    _apply(root, {f"{PRICING}/foo.bar.py": UPWARD})
+    code, out = _composition(root, capsys)
+    assert code == REFUSAL, out
+    assert (
+        f"unread file {PRICING}/foo.bar.py: not a module in the import graph, so no rule reads "
+        'it. "foo.bar" is not a Python identifier, so no import can name it: rename it, or move '
+        "it out of the root package"
+    ) in out, out
+    assert "ambiguous module" not in out, out
+
+
+def test_refusals_name_every_file_of_an_ambiguous_module(make_target) -> None:
+    """Three files, one name: one refusal naming all three, sorted."""
+    from plumb.inputs.contracts import AmbiguousModule, Source, SourceFile, refusals
+    from plumb.inputs.service_layout_access import ServiceLayoutAccess
+    from plumb.inputs.source_access import SourceAccess
+
+    root = make_target()
+    layout = ServiceLayoutAccess(root).read()
+    read = SourceAccess(root, "src", remedy="").read("sandbox", parse=False)
+    module = "sandbox.engines.pricing.foo"
+    paths = (f"{PRICING}/foo/__init__.py", f"{PRICING}/foo.py", f"{PRICING}/Foo.py")
+    files = read.files + tuple(SourceFile(p, module, None) for p in reversed(paths))
+    refused = refusals(layout, Source(read.package_dir, files, read.graph_modules | {module}))
+    assert refused
+    ordered = tuple(sorted(paths))
+    assert refused.ambiguous_modules == (AmbiguousModule(module, ordered),)
+    said = [line for line in refused.lines() if line.startswith("ambiguous module ")]
+    assert said == [
+        (
+            f"ambiguous module {module}: {ordered[0]}, {ordered[1]} and {ordered[2]} give this "
+            "name, and a module name names one file, so no rule reads the others' imports: "
+            "rename all but one"
+        )
+    ], said
+    assert refused.unread_files == () and refused.unlisted_modules == ()
+
+
+# Review 1 of plumb #8, P6 and P9 (T2-D57): the package folder is shown as listed, as F6 shows
+# each listed file, and a folder on the way to it that links out of the repository is refused.
+
+
+def _linked(root: Path, python_path: str, target: Path | str) -> Path:
+    """Moves the package to `target` (from the repo root, or absolute) and links
+    `<python_path>/sandbox` to it. Returns the package's new folder."""
+    package = target if isinstance(target, Path) else root / target
+    package.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(root / "src/sandbox", package)
+    (root / python_path).mkdir(exist_ok=True)
+    link = root / python_path / "sandbox"
+    link.symlink_to(os.path.relpath(package, link.parent), target_is_directory=True)
+    return package
+
+
+def _imports(root: Path, python_path: str, capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
+    code = main(["imports", "--root", str(root), "--python-path", python_path])
+    out = capsys.readouterr()
+    return code, out.out + out.err
+
+
+def test_an_unread_file_in_a_linked_package_gets_the_init_remedy(make_target, capsys) -> None:
+    """P6: it said `"py-src" is not a Python identifier`: the resolved package folder was
+    stripped from a listed path, which stripped nothing."""
+    root = make_target()
+    package = _linked(root, "py-src", "packages/sandbox")
+    _apply(package, {"engines/helpers/util.py": "X = 1\n"})
+    code, out = _imports(root, "py-src", capsys)
+    assert code == REFUSAL, out
+    assert (
+        "unread file py-src/sandbox/engines/helpers/util.py: not a module in the import graph, "
+        "so no rule reads it. Put an __init__.py in every folder under the root package"
+    ) in out, out
+    assert "is not a Python identifier" not in out, out
+
+
+def test_an_escaping_import_in_a_linked_package_names_the_package_as_listed(
+    make_target, capsys
+) -> None:
+    """P6: the site was `py-src/sandbox/...` and the package `inside packages/sandbox/`."""
+    root = make_target()
+    package = _linked(root, "py-src", "packages/sandbox")
+    _apply(root, {"tools.py": "X = 1\n"})
+    statements = "import packages.sandbox.access.orders.access\nimport tools\n"
+    _apply(package, {"engines/pricing/engine.py": statements})
+    code, out = _imports(root, "py-src", capsys)
+    assert code == FINDING, out
+    assert (
+        "`packages.sandbox.access.orders.access` names `py-src/sandbox/access/orders/access.py`, "
+        "inside `py-src/sandbox/` by a name lint-imports doesn't read"
+    ) in out, out
+    assert "Import it as `sandbox.access.orders.access`." in out, out
+    assert "`tools` names `tools.py`, outside `py-src/sandbox/`" in out, out
+    assert "packages/sandbox" not in out, out
+
+
+def test_a_package_folder_linked_out_of_the_repo_is_a_refusal(
+    make_target, tmp_path, capsys
+) -> None:
+    """P9: it blamed `src/sandbox/__init__.py`, a real file, and said to make it a real file."""
+    root = make_target()
+    _linked(root, "src", tmp_path / "outside" / "sandbox")
+    code, out = _step(root, capsys)
+    assert code == REFUSAL, out
+    assert (
+        "src/sandbox: links outside the repository, and plumb reads only the repository tree: "
+        "make it a real folder"
+    ) in out, out
+    assert "__init__.py" not in out, out
+    assert str(tmp_path / "outside") not in out, out
+
+
+def test_a_python_path_folder_linked_out_of_the_repo_is_a_refusal(
+    make_target, tmp_path, capsys
+) -> None:
+    root = make_target()
+    outside = tmp_path / "outside-src"
+    shutil.move(root / "src", outside)
+    (root / "src").symlink_to(outside, target_is_directory=True)
+    code, out = _step(root, capsys)
+    assert code == REFUSAL, out
+    assert (
+        "src: links outside the repository, and plumb reads only the repository tree: "
+        "make it a real folder"
+    ) in out, out
+
+
+def test_a_package_folder_linked_inside_the_repo_passes(make_target, capsys) -> None:
+    """P9's control."""
+    root = make_target()
+    _linked(root, "src", "packages/sandbox")
+    code, out = _step(root, capsys)
+    assert code == 0, out

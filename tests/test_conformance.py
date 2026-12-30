@@ -739,3 +739,21 @@ def test_a_package_in_no_folder_conformance_reads_gives_conformance_s_remedy(
     assert code == 2, err
     assert "python-path" not in err, err
     assert "plumb conformance reads the root package from src/ or the repo root" in err, err
+
+
+def test_an_ambiguous_module_is_a_refusal(make_target: Target, capsys):
+    """T2-D56: conformance calls the same `refusals()`, so two files giving one name refuse it."""
+    root = make_target()
+    folder = root / SRC / "engines" / "pricing"
+    (folder / "foo").mkdir()
+    (folder / "foo" / "__init__.py").write_text("x = 1\n")
+    (folder / "foo.py").write_text("x = 1\n")
+
+    code, _ = _check(root)
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert (
+        f"ambiguous module sandbox.engines.pricing.foo: {SRC}/engines/pricing/foo.py and "
+        f"{SRC}/engines/pricing/foo/__init__.py give this name"
+    ) in err, err

@@ -27,7 +27,7 @@ class ImportsManager:
         layout = self._layout.read()
         source = self._source.read(layout.root_package, parse=findings)
         names = self._rules.candidate_names(source) if findings else frozenset()
-        in_repo = self._source.in_repo(names)
+        in_repo = self._source.in_repo(names, layout.root_package)
         return self._rules.report(layout, source, in_repo, findings=findings)
 
     def lint(self, config_file: str) -> RulesReport:
