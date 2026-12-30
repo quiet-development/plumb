@@ -40,10 +40,12 @@ class LintAccess:
             path.write_text(_toml(config), encoding="utf-8")
             # lint-imports puts its working directory first on sys.path itself, so it runs in
             # the python-path folder: the package it reads is the one plumb's refusals and skips
-            # read, not a same-named one at the repo root. No PYTHONPATH: it added nothing, put
-            # a stdlib-named module there before the stdlib, and no path is split any more
-            # (T2-D56, C1). COLUMNS stops the report wrapping long names.
-            env = {**os.environ, "COLUMNS": "200"}
+            # read, not a same-named one at the repo root. No PYTHONPATH, neither plumb's nor the
+            # caller's: it added nothing, put a stdlib-named module there before the stdlib
+            # (T2-D56, C1), and a caller's put any module on it before lint-imports' own
+            # dependencies (T2-D57, P1). COLUMNS stops the report wrapping long names.
+            env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+            env["COLUMNS"] = "200"
             result = subprocess.run(
                 [lint_imports, "--config", str(path), "--no-cache"],
                 cwd=self._path,

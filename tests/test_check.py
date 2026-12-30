@@ -752,6 +752,22 @@ def test_a_stdlib_named_module_beside_the_package_is_checked(make_target, capsys
     assert "Contracts: 6 kept, 0 broken." in out, out
 
 
+def test_lint_imports_does_not_inherit_the_caller_s_pythonpath(
+    make_target, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Review 1 of plumb #8, P1 (T2-D57): a caller's PYTHONPATH reached lint-imports, so a
+    `typing_extensions.py` on it crashed lint-imports (exit 2, no summary). plumb runs in this
+    process, so setting the variable here changes only the subprocess's environment."""
+    root = make_target()
+    shadow = tmp_path / "shadow"
+    shadow.mkdir()
+    (shadow / "typing_extensions.py").write_text("x = 1\n")
+    monkeypatch.setenv("PYTHONPATH", str(shadow))
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 0, out
+    assert "Contracts: 6 kept, 0 broken." in out, out
+
+
 def test_a_broken_contract_is_still_a_finding(make_target, capsys) -> None:
     root = make_target()
     engine = root / "src/sandbox/engines/pricing/engine.py"
