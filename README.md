@@ -72,8 +72,9 @@ same function, by `plumb conformance`, whose modules surface no longer reports a
 module as a surplus. So is an ambiguous module: a module name two or more files give, such as
 `foo.py` beside `foo/__init__.py`, or `foo.bar.py` beside `foo/bar.py`, since lint-imports reads
 at most one of them. A plain module directly under a layer package that the layout does not
-place is an unplaced module and is refused; at `v0.4.0` it was silent when nothing imported
-it. A deliberately shared module takes an `[exemptions]` entry with its reason. An escaping or dynamic import
+place is an unplaced module and is refused, whatever imports it. At `v0.4.0` it passed
+`edge-rules` always, and passed `composition-rules` when nothing imported it or only a layer
+above did. A deliberately shared module takes an `[exemptions]` entry with its reason. An escaping or dynamic import
 fails the check (exit 1). lint-imports' exit code is a verdict only when its output holds
 the contracts summary (`Contracts: N kept, M broken.`). Without one (for example a contract
 option lint-imports can't parse, or a crash because a module in the `python-path` folder is
@@ -125,7 +126,7 @@ is the service layout's `root_package`, in the `python-path` folder.
   the target's package give, for example `foo.py` beside `foo/__init__.py`, or `foo.bar.py`
   beside `foo/bar.py`. The import graph has one module for the name, so `lint-imports` reads at
   most one of those files, and nothing says which. `plumb check` and `plumb conformance` both
-  refuse it (exit 2), naming every file: rename all but one (T2-D56).
+  refuse it (exit 2), naming every file: rename all but one (T2-D59).
 - **Escaping import** (a forbidden import): an import in the target's package whose dotted name
   is not under the root package and, read folder by folder from the `python-path` folder or the
   repository root (with or without `__init__.py`), names a file in the repository, whatever
