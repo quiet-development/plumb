@@ -1076,3 +1076,99 @@ def test_refusals_name_every_file_of_an_ambiguous_module(make_target) -> None:
         )
     ], said
     assert refused.unread_files == () and refused.unlisted_modules == ()
+
+
+# Review 1 of plumb #8, P6 and P9 (T2-D57): the package folder is shown as listed, as F6 shows
+# each listed file, and a folder on the way to it that links out of the repository is refused.
+
+
+def _linked(root: Path, python_path: str, target: Path | str) -> Path:
+    """Moves the package to `target` (from the repo root, or absolute) and links
+    `<python_path>/sandbox` to it. Returns the package's new folder."""
+    package = target if isinstance(target, Path) else root / target
+    package.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(root / "src/sandbox", package)
+    (root / python_path).mkdir(exist_ok=True)
+    link = root / python_path / "sandbox"
+    link.symlink_to(os.path.relpath(package, link.parent), target_is_directory=True)
+    return package
+
+
+def _imports(root: Path, python_path: str, capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
+    code = main(["imports", "--root", str(root), "--python-path", python_path])
+    out = capsys.readouterr()
+    return code, out.out + out.err
+
+
+def test_an_unread_file_in_a_linked_package_gets_the_init_remedy(make_target, capsys) -> None:
+    """P6: it said `"py-src" is not a Python identifier`: the resolved package folder was
+    stripped from a listed path, which stripped nothing."""
+    root = make_target()
+    package = _linked(root, "py-src", "packages/sandbox")
+    _apply(package, {"engines/helpers/util.py": "X = 1\n"})
+    code, out = _imports(root, "py-src", capsys)
+    assert code == REFUSAL, out
+    assert (
+        "unread file py-src/sandbox/engines/helpers/util.py: not a module in the import graph, "
+        "so no rule reads it. Put an __init__.py in every folder under the root package"
+    ) in out, out
+    assert "is not a Python identifier" not in out, out
+
+
+def test_an_escaping_import_in_a_linked_package_names_the_package_as_listed(
+    make_target, capsys
+) -> None:
+    """P6: the site was `py-src/sandbox/...` and the package `inside packages/sandbox/`."""
+    root = make_target()
+    package = _linked(root, "py-src", "packages/sandbox")
+    _apply(root, {"tools.py": "X = 1\n"})
+    statements = "import packages.sandbox.access.orders.access\nimport tools\n"
+    _apply(package, {"engines/pricing/engine.py": statements})
+    code, out = _imports(root, "py-src", capsys)
+    assert code == FINDING, out
+    assert (
+        "`packages.sandbox.access.orders.access` names `py-src/sandbox/access/orders/access.py`, "
+        "inside `py-src/sandbox/` by a name lint-imports doesn't read"
+    ) in out, out
+    assert "Import it as `sandbox.access.orders.access`." in out, out
+    assert "`tools` names `tools.py`, outside `py-src/sandbox/`" in out, out
+    assert "packages/sandbox" not in out, out
+
+
+def test_a_package_folder_linked_out_of_the_repo_is_a_refusal(
+    make_target, tmp_path, capsys
+) -> None:
+    """P9: it blamed `src/sandbox/__init__.py`, a real file, and said to make it a real file."""
+    root = make_target()
+    _linked(root, "src", tmp_path / "outside" / "sandbox")
+    code, out = _step(root, capsys)
+    assert code == REFUSAL, out
+    assert (
+        "src/sandbox: links outside the repository, and plumb reads only the repository tree: "
+        "make it a real folder"
+    ) in out, out
+    assert "__init__.py" not in out, out
+    assert str(tmp_path / "outside") not in out, out
+
+
+def test_a_python_path_folder_linked_out_of_the_repo_is_a_refusal(
+    make_target, tmp_path, capsys
+) -> None:
+    root = make_target()
+    outside = tmp_path / "outside-src"
+    shutil.move(root / "src", outside)
+    (root / "src").symlink_to(outside, target_is_directory=True)
+    code, out = _step(root, capsys)
+    assert code == REFUSAL, out
+    assert (
+        "src: links outside the repository, and plumb reads only the repository tree: "
+        "make it a real folder"
+    ) in out, out
+
+
+def test_a_package_folder_linked_inside_the_repo_passes(make_target, capsys) -> None:
+    """P9's control."""
+    root = make_target()
+    _linked(root, "src", "packages/sandbox")
+    code, out = _step(root, capsys)
+    assert code == 0, out

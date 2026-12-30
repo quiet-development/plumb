@@ -20,6 +20,7 @@ class SourceAccess:
         `--python-path` that lists more than one. `remedy` ends the refusal when the root
         package is not there: each caller chose the folder its own way (review 7, F8)."""
         self._root = root
+        self._python_path = python_path
         self._path = (root / python_path).resolve()
         self._remedy = remedy
 
@@ -34,6 +35,7 @@ class SourceAccess:
                 f"{root_package}: no package folder at {self._rel(package_dir)}; {self._remedy}"
             )
         segments = root_package.split(".")
+        self._refuse_a_folder_linked_out(segments)
         for depth in range(1, len(segments)):
             init = self._path.joinpath(*segments[:depth], "__init__.py")
             if init.is_file():
@@ -50,36 +52,60 @@ class SourceAccess:
         if root_package in sys.modules or getattr(sys.modules.get(top), "__file__", None):
             raise PlumbError(f"{top}: plumb has a module of that name loaded; rename it")
         files = tuple(self._file(f, parse) for f in _listed(package_dir))
-        return Source(self._rel(package_dir), files, self._graph(root_package))
+        return Source(self._shown(package_dir), files, self._graph(root_package))
 
-    def in_repo(self, names: frozenset[str]) -> dict[str, NamedFile]:
+    def _refuse_a_folder_linked_out(self, segments: list[str]) -> None:
+        """The first folder from the python-path folder down to the package folder that links
+        outside the repository is a refusal, named as listed (T2-D57, P9). Without it, the first
+        file under it was blamed, though that file is real."""
+        root = self._root.resolve()
+        folders = [self._root / self._python_path]
+        folders += [self._path.joinpath(*segments[:d]) for d in range(1, len(segments) + 1)]
+        for depth, folder in enumerate(folders):
+            if folder.is_symlink() and not _in_repo(folder, root):
+                # The python-path folder is named as given; below it, as `_shown` names a file.
+                shown = self._shown(folder) if depth else Path(self._python_path).as_posix()
+                raise PlumbError(
+                    f"{shown}: links outside the repository, and plumb reads only the repository "
+                    "tree: make it a real folder"
+                )
+
+    def in_repo(self, names: frozenset[str], root_package: str) -> dict[str, NamedFile]:
         """Each dotted name that names a file in the repository, with that file.
 
         The places searched are the python path, then the repo root, which pytest and `python -m`
-        put on the path. What Python would load at run time does not count (T2-D43).
+        put on the path. What Python would load at run time does not count (T2-D43). A file in
+        the package folder, links followed, is shown as listed and named by its module there,
+        as `read()` shows it, whatever name reached it (T2-D57, P6).
         """
+        package = self._path.joinpath(*root_package.split("."))
         found = {}
         for name in sorted(names):
             for base in dict.fromkeys((self._path, self._root.resolve())):
                 hit = _resolve(base, name, self._root.resolve())
                 if hit:
                     path, bare = hit
+                    listed = _listed_as(path, package)
                     found[name] = NamedFile(
-                        self._rel(path),
+                        self._shown(listed) if listed else self._rel(path),
                         ".".join(name.split(".")[: len(bare.relative_to(base).parts)])
                         if bare
                         else "",
                         self._rel(bare) if bare else "",
-                        self._module(path),
+                        self._module(listed or path),
                     )
                     break
         return found
 
     def _module(self, path: Path) -> str:
-        """The name a file has read from the python-path folder, or "" if it is outside it."""
-        if not path.resolve().is_relative_to(self._path):
+        """The name a file has read from the python-path folder, or "" if it is outside it. A
+        path under the python-path folder as listed is read as listed, links not followed."""
+        if path.is_relative_to(self._path):
+            parts = path.relative_to(self._path).with_suffix("").parts
+        elif path.resolve().is_relative_to(self._path):
+            parts = path.resolve().relative_to(self._path).with_suffix("").parts
+        else:
             return ""
-        parts = path.resolve().relative_to(self._path).with_suffix("").parts
         return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
 
     def _shown(self, path: Path) -> str:
@@ -138,6 +164,13 @@ class SourceAccess:
         if not _in_repo(path, root):
             raise PlumbError(f"{path} resolves outside the repo root {self._root}")
         return path.resolve().relative_to(root).as_posix()
+
+
+def _listed_as(path: Path, package: Path) -> Path | None:
+    """`path` under the package folder as listed (`package`, links not followed), if it is a
+    file in that folder once links are followed; else None."""
+    resolved, folder = path.resolve(), package.resolve()
+    return package / resolved.relative_to(folder) if resolved.is_relative_to(folder) else None
 
 
 def _resolve(base: Path, name: str, root: Path) -> tuple[Path, Path | None] | None:
