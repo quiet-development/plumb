@@ -157,6 +157,10 @@ def _from_base(f: SourceFile, node: ast.ImportFrom) -> str | None:
 def _escaping(
     files: Iterable[SourceFile], root: str, in_repo: dict[str, NamedFile]
 ) -> Iterator[Site]:
+    """Each import whose name names a repository file by a name lint-imports doesn't read.
+
+    An escaping-import message quotes the shortest name that names the file: the `from` base
+    when it names the same file as the member, otherwise the member (T2-D57, P5)."""
     for f in files:
         for line, names in sorted(_absolute(f)):
             if _under_module(names[-1], root):
@@ -167,7 +171,9 @@ def _escaping(
             named = (n for n in names if not _under_module(n, root) and n in in_repo)
             hit = next(named, None)
             if hit:
-                yield Site(f.path, line, hit, in_repo[hit])
+                base = in_repo.get(names[-1])
+                label = names[-1] if base and base.path == in_repo[hit].path else hit
+                yield Site(f.path, line, label, in_repo[hit])
 
 
 def _dynamic(f: SourceFile) -> Iterator[Site]:

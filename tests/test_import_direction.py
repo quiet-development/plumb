@@ -823,6 +823,40 @@ def test_an_escaping_import_is_labelled_by_the_name_that_names_the_file(
     assert "`tools.helper` names `tools/helper.py`" in out, out
 
 
+@pytest.mark.parametrize(
+    ("files", "statement", "says"),
+    [
+        (
+            {"tools.py": "def helper(): ...\n"},
+            "from tools import helper\n",
+            "`tools` names `tools.py`",
+        ),
+        (
+            {"tools/helper.py": "X = 1\n"},
+            "from tools import helper\n",
+            "`tools.helper` names `tools/helper.py`",
+        ),
+        (
+            {"tools/__init__.py": "", "tools/helper.py": "X = 1\n"},
+            "from tools import helper\n",
+            "`tools.helper` names `tools/helper.py`",
+        ),
+        ({"tools.py": "X = 1\n"}, "import tools\n", "`tools` names `tools.py`"),
+    ],
+)
+def test_an_escaping_import_is_labelled_by_the_shortest_name_that_names_the_file(
+    make_target, files: dict[str, str], statement: str, says: str, capsys
+) -> None:
+    """Review 1 of plumb #8, P5 (T2-D57): after C5, `from tools import helper` with `helper` a
+    function in `tools.py` said `tools.helper` names `tools.py`, and no module `tools.helper`
+    exists. The `from` base is the label when it names the same file as the member."""
+    root = make_target()
+    _apply(root, {**files, ENGINE: statement})
+    code, out = _step(root, capsys)
+    assert code == FINDING, out
+    assert says in out, out
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
 def test_a_repo_folder_plumb_cannot_list_names_no_file(make_target, capsys) -> None:
     """C4: a root-owned `json/` at the repo root (a docker volume, a cache) made `import json`
