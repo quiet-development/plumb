@@ -1,6 +1,7 @@
 """DTOs and errors for the inputs both subsystems read: the service layout and design documents."""
 
 import ast
+import keyword
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -185,8 +186,9 @@ class NamedFile:
 class UnreadFile:
     path: str  # from the target repo root
     # The first path segment below the package folder (a folder, or the file name less `.py`)
-    # that is not a Python identifier, so no import can name it; "" if every one is.
-    not_identifier: str
+    # that no import can name: not a Python identifier, or a keyword. A file whose stem is empty
+    # gives its file name (`.py`). None if every segment is nameable.
+    unnameable: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,12 +218,7 @@ class Refusals:
         return (
             [
                 f"unread file {f.path}: not a module in the import graph, so no rule reads it. "
-                + (
-                    f'"{f.not_identifier}" is not a Python identifier, so no import can name it: '
-                    "rename it, or move it out of the root package"
-                    if f.not_identifier
-                    else "Put an __init__.py in every folder under the root package"
-                )
+                + _unread_remedy(f.unnameable)
                 for f in self.unread_files
             ]
             + [
@@ -245,6 +242,17 @@ class Refusals:
         )
 
 
+def _unread_remedy(segment: str | None) -> str:
+    """Each reason is true of its case: a keyword is an identifier (T2-D57, P7)."""
+    if segment is None:
+        return "Put an __init__.py in every folder under the root package"
+    kind = "a Python keyword" if keyword.iskeyword(segment) else "not a Python identifier"
+    return (
+        f'"{segment}" is {kind}, so no import can name it: '
+        "rename it, or move it out of the root package"
+    )
+
+
 def _joined(items: tuple[str, ...]) -> str:
     """`a and b`, `a, b and c`."""
     return f"{', '.join(items[:-1])} and {items[-1]}"
@@ -264,7 +272,7 @@ def refusals(layout: ServiceLayout, source: Source) -> Refusals:
     listed = set(by_module)
     return Refusals(
         unread_files=tuple(
-            UnreadFile(f.path, _not_identifier(f.path, source.package_dir))
+            UnreadFile(f.path, _unnameable(f.path, source.package_dir))
             for f in source.files
             if f.module not in source.graph_modules
         ),
@@ -278,8 +286,11 @@ def refusals(layout: ServiceLayout, source: Source) -> Refusals:
     )
 
 
-def _not_identifier(path: str, package_dir: str) -> str:
-    """The first segment of `path` below `package_dir` that is not a Python identifier: a folder
-    name, or the file name less its final `.py`. "" if every one is."""
+def _unnameable(path: str, package_dir: str) -> str | None:
+    """The first segment of `path` below `package_dir` that no import can name: a folder name,
+    or the file name less its final `.py`, that is not a Python identifier or is a keyword
+    (T2-D57, P7). A file whose stem is empty gives its file name, `.py` (P10). None if every
+    segment is nameable."""
     *folders, name = path.removeprefix(f"{package_dir}/").split("/")
-    return next((s for s in (*folders, name.removesuffix(".py")) if not s.isidentifier()), "")
+    stem = name.removesuffix(".py") or name
+    return next((s for s in (*folders, stem) if not s.isidentifier() or keyword.iskeyword(s)), None)

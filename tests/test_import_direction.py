@@ -767,6 +767,38 @@ def test_an_unread_file_names_a_segment_no_import_can_name(make_target, capsys) 
     assert code == REFUSAL, out
 
 
+# Review 1 of plumb #8, P7 and P10 (T2-D57): a keyword is an identifier no import can name, and
+# a file named `.py` has an empty stem; each got the advice to add an __init__.py.
+
+UNREAD = "not a module in the import graph, so no rule reads it. "
+UNNAMEABLE = "so no import can name it: rename it, or move it out of the root package"
+
+
+def test_an_unread_file_gives_a_reason_true_of_its_segment(make_target, capsys) -> None:
+    from plumb.inputs.contracts import refusals
+    from plumb.inputs.service_layout_access import ServiceLayoutAccess
+    from plumb.inputs.source_access import SourceAccess
+
+    keyword, plain, empty = (
+        f"{ENGINES}/class/m.py",
+        f"{ENGINES}/klass/m.py",
+        f"{ENGINES}/pricing/.py",
+    )
+    root = make_target()
+    _apply(root, {path: "X = 1\n" for path in (keyword, plain, empty)})
+    layout = ServiceLayoutAccess(root).read()
+    read = SourceAccess(root, "src", remedy="").read("sandbox", parse=False)
+    lines = refusals(layout, read).lines()
+    assert f'unread file {keyword}: {UNREAD}"class" is a Python keyword, {UNNAMEABLE}' in lines
+    assert (
+        f"unread file {plain}: {UNREAD}Put an __init__.py in every folder under the root package"
+        in lines
+    )
+    assert f'unread file {empty}: {UNREAD}".py" is not a Python identifier, {UNNAMEABLE}' in lines
+    code, out = _composition(root, capsys)
+    assert code == REFUSAL, out
+
+
 def test_a_hyphen_in_a_file_name_in_a_package_is_not_refused(make_target, capsys) -> None:
     """The verdict is unchanged: grimp reads `price-rules.py`, so it is no unread file."""
     root = make_target()
