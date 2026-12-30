@@ -75,9 +75,10 @@ at most one of them. A plain module directly under a layer package that the layo
 place is an unplaced module and is refused; at `v0.4.0` it was silent when nothing imported
 it. A deliberately shared module takes an `[exemptions]` entry with its reason. An escaping or dynamic import
 fails the check (exit 1). lint-imports' exit code is a verdict only when its output holds
-the contracts summary (`Contracts: N kept, M broken.`); without one (a crash, such as a module
-in the `python-path` folder named like a standard-library module or a lint-imports dependency)
-`plumb check` refuses (exit 2) and quotes lint-imports' last line. `plumb imports` reads the root package only in the `python-path`
+the contracts summary (`Contracts: N kept, M broken.`). Without one (for example a contract
+option lint-imports can't parse, or a crash because a module in the `python-path` folder is
+named like a standard-library module or a lint-imports dependency), `plumb check` refuses
+(exit 2) and prints lint-imports' output. `plumb imports` reads the root package only in the `python-path`
 folder: a target with its root package at the repo root sets `python-path: "."`, or the step
 refuses. `python-path` is now one folder, not a PYTHONPATH list: a value that names more than
 one (`src:gen`) is refused (exit 2). The dependencies are pinned exactly; Python's own version
@@ -120,6 +121,11 @@ is the service layout's `root_package`, in the `python-path` folder.
   and plumb's own rules do not, so both checks refuse it (exit 2): the reverse of an unread
   file, so plumb's rules read what `lint-imports` reads (T2-D51). Make the linked folder a real
   folder.
+- **Ambiguous module** (a refusal): a module name that two or more files in plumb's listing of
+  the target's package give, for example `foo.py` beside `foo/__init__.py`, or `foo.bar.py`
+  beside `foo/bar.py`. The import graph has one module for the name, so `lint-imports` reads at
+  most one of those files, and nothing says which. `plumb check` and `plumb conformance` both
+  refuse it (exit 2), naming every file: rename all but one (T2-D56).
 - **Escaping import** (a forbidden import): an import in the target's package whose dotted name
   is not under the root package and, read folder by folder from the `python-path` folder or the
   repository root (with or without `__init__.py`), names a file in the repository, whatever

@@ -725,9 +725,12 @@ def test_an_astral_char_in_a_contract_name_passes_edge_rules(make_target, capsys
 
 # The combined review of v0.4.0..90b9687, C1 = C2 reopened (T2-D56): no summary, no verdict.
 
-SHADOWED = (
-    "If the python-path folder holds a module named like a standard-library module or a "
-    "lint-imports dependency, lint-imports loaded it in place of its own: rename it."
+NO_SUMMARY = "lint-imports gave no contracts summary, so no verdict. It printed:"
+# Review 1 of plumb #8, P4 (T2-D57): one possible cause, after lint-imports' whole output.
+POSSIBLE_SHADOWING = (
+    "If that doesn't say what to fix, one possible cause: the python-path folder holds a module "
+    "named like a standard-library module or a lint-imports dependency, and lint-imports loaded "
+    "it in place of its own. Rename it."
 )
 
 
@@ -738,9 +741,11 @@ def test_a_lint_imports_crash_is_a_refusal_not_a_broken_contract(make_target, ca
     (root / "src/typing_extensions.py").write_text("x = 1\n")
     code, out = _check(root, "composition-rules", capsys)
     assert code == 2, out
-    # lint-imports' last line; it may wrap the long path onto a line of its own.
-    assert re.search(r"Its last line: .*typing_extensions", out), out
-    assert SHADOWED in out, out
+    assert f"{NO_SUMMARY}\n" in out, out
+    # lint-imports' whole output, each line indented; its error names the shadowing file.
+    assert re.search(r"\n  cannot import name .* from 'typing_extensions'", out), out
+    assert re.search(r"\n  .*src/typing_extensions\.py", out), out
+    assert out.rstrip().endswith(f"\n{POSSIBLE_SHADOWING}"), out
 
 
 def test_a_stdlib_named_module_beside_the_package_is_checked(make_target, capsys) -> None:
@@ -805,10 +810,71 @@ def test_exit_0_with_no_summary_is_a_refusal(make_target, monkeypatch) -> None:
     monkeypatch.setattr(lint_access.subprocess, "run", lambda *a, **k: done)
     with pytest.raises(PlumbError) as raised:
         access.run(config)
-    assert str(raised.value) == (
-        "lint-imports gave no contracts summary, so no verdict. Its last line: something else\n"
-        + SHADOWED
+    assert str(raised.value) == f"{NO_SUMMARY}\n  something else\n{POSSIBLE_SHADOWING}"
+
+
+def test_no_output_and_no_summary_is_a_refusal(make_target, monkeypatch) -> None:
+    from plumb.inputs.contracts import PlumbError
+
+    with pytest.raises(PlumbError) as raised:
+        _mocked_run(make_target, monkeypatch, 1, "\n")
+    assert str(raised.value) == f"{NO_SUMMARY}\n  (no output)\n{POSSIBLE_SHADOWING}"
+
+
+def _contract_option(root: Path, old: str, new: str) -> None:
+    """Edits the composition config's first contract, "No calls up (...)", a layers contract."""
+    config = root / COMPOSITION
+    text = config.read_text(encoding="utf-8")
+    assert text.count(old) >= 1, text
+    config.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+
+def test_a_contract_option_lint_imports_can_t_parse_is_printed_whole(make_target, capsys) -> None:
+    """P4: only the last line was quoted, `exhaustive: Could not parse a boolean from 'maybe'.`,
+    which names no contract, and the shadowing hint read as the diagnosis."""
+    root = make_target()
+    _contract_option(root, "exhaustive = true", 'exhaustive = "maybe"')
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 2, out
+    assert f"{NO_SUMMARY}\n" in out, out
+    assert re.search(r'\n  Contract "No calls up \(.*is not configured correctly:', out), out
+    assert "exhaustive: Could not parse a boolean from 'maybe'." in out, out
+    assert out.rstrip().endswith(f"\n{POSSIBLE_SHADOWING}"), out
+
+
+def test_an_unknown_contract_type_is_printed_whole(make_target, capsys) -> None:
+    """P4: `Its last line: nosuch` said nothing a user could act on."""
+    root = make_target()
+    _contract_option(root, 'type = "layers"', 'type = "nosuch"')
+    code, out = _check(root, "composition-rules", capsys)
+    assert code == 2, out
+    assert f"{NO_SUMMARY}\n" in out, out
+    # After lint-imports' banner, its one line of its own.
+    assert f"\n  nosuch\n{POSSIBLE_SHADOWING}" in out, out
+
+
+def test_the_docs_name_the_ambiguous_module_and_the_no_summary_refusal(capsys) -> None:
+    """P8: action.yml listed three refusals, and the help said exit 2 came only from
+    `plumb imports`."""
+    with pytest.raises(SystemExit):
+        main(["check", "--help"])
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "refuse (exit 2) a lint-imports run that prints no contracts summary" in help_text, (
+        help_text
     )
+    root = Path(__file__).resolve().parents[1]
+    action = " ".join((root / "action.yml").read_text(encoding="utf-8").split())
+    assert (
+        "an unread file, an unplaced module, an unlisted module or an ambiguous module. Both also "
+        "refuse (exit 2) a lint-imports run that prints no contracts summary, since its exit code "
+        "is then no verdict."
+    ) in action, action
+    readme = " ".join((root / "README.md").read_text(encoding="utf-8").split())
+    assert (
+        "- **Ambiguous module** (a refusal): a module name that two or more files in plumb's "
+        "listing of the target's package give"
+    ) in readme
+    assert "`plumb check` refuses (exit 2) and prints lint-imports' output." in readme
 
 
 # Review 1 of plumb #8, P2 (T2-D57): the summary's broken count is the verdict; an exit code

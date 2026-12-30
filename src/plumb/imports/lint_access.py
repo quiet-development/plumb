@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import tomllib
 from pathlib import Path
 
@@ -60,9 +61,12 @@ class LintAccess:
 
 # The summary the pinned lint-imports prints after the contracts (T2-D38 (d)).
 _SUMMARY = re.compile(r"^Contracts: \d+ kept, (\d+) broken\.$", re.MULTILINE)
-_SHADOWED = (
-    "If the python-path folder holds a module named like a standard-library module or a "
-    "lint-imports dependency, lint-imports loaded it in place of its own: rename it."
+# One possible cause, worded as one: a config error says what to fix, a shadowing crash doesn't
+# (T2-D57, P4). Nothing computes it, so plumb keeps no list of shadowed names.
+_POSSIBLE_SHADOWING = (
+    "If that doesn't say what to fix, one possible cause: the python-path folder holds a module "
+    "named like a standard-library module or a lint-imports dependency, and lint-imports loaded "
+    "it in place of its own. Rename it."
 )
 
 
@@ -73,9 +77,11 @@ def _verdict(code: int, output: str) -> int:
     (T2-D57, P2): exit 1 with "0 broken", or exit 0 with a broken contract."""
     summary = _summarised(output)
     if summary is None:
+        # lint-imports' whole output: its last line alone can lose the subject, such as which
+        # contract is misconfigured (T2-D57, P4, amending T2-D56 (C1)'s "quote the last line").
         raise PlumbError(
-            "lint-imports gave no contracts summary, so no verdict. "
-            f"Its last line: {_last(output)}\n{_SHADOWED}"
+            "lint-imports gave no contracts summary, so no verdict. It printed:\n"
+            f"{_indented(output)}\n{_POSSIBLE_SHADOWING}"
         )
     broken = int(summary.group(1)) > 0
     if broken != (code != 0):
@@ -91,9 +97,13 @@ def _summarised(output: str) -> re.Match[str] | None:
     return _SUMMARY.search(output)
 
 
+def _indented(output: str) -> str:
+    """lint-imports' output, each line indented two spaces, or `  (no output)`."""
+    return textwrap.indent(output.strip("\n"), "  ") if output.strip() else "  (no output)"
+
+
 def _last(output: str) -> str:
-    """lint-imports' last non-empty line. The no-summary refusal adds a fixed hint after it;
-    nothing computes the hint, so plumb keeps no list of shadowed names."""
+    """lint-imports' last non-empty line, quoted when its exit code and summary disagree."""
     lines = [line for line in output.splitlines() if line.strip()]
     return lines[-1].strip() if lines else "(no output)"
 

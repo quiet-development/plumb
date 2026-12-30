@@ -6,8 +6,10 @@ inputs:
       `config` runs the config check (`plumb config --check`). `composition-rules` and
       `edge-rules` run the import-direction check (`plumb check`: lint-imports on the
       composition rules or on the edge rules). Both first run the refusals of `plumb imports`
-      (exit 2): an unread file, an unplaced module or an unlisted module. Only
-      `composition-rules` also finds escaping and dynamic imports (exit 1).
+      (exit 2): an unread file, an unplaced module, an unlisted module or an ambiguous module.
+      Both also refuse (exit 2) a lint-imports run that prints no contracts summary, since its
+      exit code is then no verdict. Only `composition-rules` also finds escaping and dynamic
+      imports (exit 1).
     required: true
   root:
     description: The target repo root, relative to the workspace.
