@@ -464,7 +464,7 @@ def test_a_relative_import_past_a_dotted_root_is_escaping(dotted_root: Path, cap
     engine.write_text(engine.read_text() + "from .... import other\nfrom . import contract\n")
     code, out = _check(dotted_root, "composition-rules", capsys)
     assert code == 1, out
-    assert "`company` names `src/company/other.py`" in out, out
+    assert "`company.other` names `src/company/other.py`" in out, out
     assert out.count("escaping import:") == 1, out
 
 

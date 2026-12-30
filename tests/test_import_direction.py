@@ -423,7 +423,7 @@ def test_a_name_that_reaches_the_package_by_another_name_is_escaping(make_target
     code, out = _step(root, capsys)
     assert code == FINDING, out
     assert (
-        "`src.sandbox.access.orders` names `src/sandbox/access/orders/access.py`, inside "
+        "`src.sandbox.access.orders.access` names `src/sandbox/access/orders/access.py`, inside "
         "`src/sandbox/` by a name lint-imports doesn't read" in out
     ), out
     assert "Import it as `sandbox.access.orders.access`." in out, out
@@ -761,3 +761,18 @@ def test_a_file_linked_from_outside_the_repo_is_a_refusal(make_target, tmp_path,
         "make it a real file"
     ) in out, out
     assert str(tmp_path) not in out, out
+
+
+# The combined review of v0.4.0..90b9687 (T2-D56).
+
+
+@pytest.mark.parametrize("statement", ["from tools import helper\n", "import tools.helper\n"])
+def test_an_escaping_import_is_labelled_by_the_name_that_names_the_file(
+    make_target, statement: str, capsys
+) -> None:
+    """C5: `from tools import helper` said `tools` names `tools/helper.py`; `tools` names none."""
+    root = make_target()
+    _apply(root, {"tools/helper.py": "X = 1\n", ENGINE: statement})
+    code, out = _step(root, capsys)
+    assert code == FINDING, out
+    assert "`tools.helper` names `tools/helper.py`" in out, out

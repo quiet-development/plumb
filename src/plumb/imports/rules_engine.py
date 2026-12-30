@@ -165,7 +165,7 @@ def _escaping(
             named = (n for n in names if not _under_module(n, root) and n in in_repo)
             hit = next(named, None)
             if hit:
-                yield Site(f.path, line, names[-1], in_repo[hit])
+                yield Site(f.path, line, hit, in_repo[hit])
 
 
 def _dynamic(f: SourceFile) -> Iterator[Site]:
